@@ -564,3 +564,21 @@ and 10 repeats scored **0.662 ± 0.008** with the two measures and **0.662 ±
 0.008** with the current feature set. The paired 95% bootstrap interval was
 **[−0.000, +0.000]**: the richer baseline is safe, but within noise, so it is
 not evidence for changing the deployed feature set by itself.
+
+## F18 — Masked-input pre-training does not help this small tabular task
+
+T32 implements the paper's cosine-alignment pre-training for a two-layer MLP,
+with both independent-cell masking and whole-block masking. On pinned real data
+with 5-fold school-disjoint CV × 10 repeats, the results were:
+
+| Model | ROC-AUC mean ± SD |
+|---|---:|
+| Logistic | **0.662 ± 0.008** |
+| Plain MLP | 0.621 ± 0.027 |
+| MaskMLP, independent cells | 0.526 ± 0.023 |
+| MaskMLP, whole blocks | 0.526 ± 0.023 |
+
+Both MaskMLP variants were decisively below logistic under the paired bootstrap
+(gap about +0.091, 95% interval approximately [+0.050, +0.132]). The plain MLP
+remained within noise of logistic, while masked pre-training made this small,
+structured dataset worse rather than better. MaskMLP is not the model to ship.

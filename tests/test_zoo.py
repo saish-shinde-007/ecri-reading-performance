@@ -12,7 +12,15 @@ def test_every_registered_name_is_unique():
 
 def test_core_models_are_always_available():
     available = zoo.available_models()
-    for name in ("logistic", "random_forest", "hist_gradient_boosting", "mlp", "majority"):
+    for name in (
+        "logistic",
+        "random_forest",
+        "hist_gradient_boosting",
+        "mlp",
+        "masked_mlp",
+        "masked_mlp_blocks",
+        "majority",
+    ):
         assert name in available
 
 

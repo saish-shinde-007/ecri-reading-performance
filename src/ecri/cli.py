@@ -202,6 +202,41 @@ def cmd_raw_features(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_maskmlp(config: Config, args: argparse.Namespace) -> int:
+    """Compare MaskMLP variants with the plain MLP and logistic regression."""
+    frame, dataset = _prepared(config)
+    names = ["logistic", "mlp", "masked_mlp", "masked_mlp_blocks"]
+    results, _ = evaluate.run_models(
+        frame,
+        config.target,
+        names,
+        strategy=config.split.strategy,
+        n_folds=config.split.n_folds,
+        repeats=args.repeats,
+        seed=config.seed,
+    )
+    table = evaluate.results_table(results)
+    print(f"\n{table.round(3).to_string()}")
+    comparisons = evaluate.compare_to_reference(
+        results, "logistic", n_boot=args.bootstrap, seed=config.seed
+    )
+    for comparison in comparisons:
+        print(f"  {comparison.summary()}")
+    paths.ensure_dirs()
+    out = paths.REPORTS / "maskmlp.md"
+    out.write_text(
+        f"# MaskMLP comparison\n\nSource: **{dataset.source}** data. Target: "
+        f"`{config.target}`. {config.split.n_folds} folds x {args.repeats} repeats, "
+        f"`{config.split.strategy}`-split.\n\n"
+        + to_markdown(table.round(3))
+        + "\n\n## Paired against `logistic`\n\n"
+        + "\n".join(f"- {c.summary()}" for c in comparisons)
+        + "\n"
+    )
+    print(f"wrote {paths.rel(out)}")
+    return 0
+
+
 def _model_names(requested: str | None) -> list[str]:
     available = zoo.available_models()
     if not requested:
@@ -757,6 +792,7 @@ COMMANDS = {
     "calibrate": cmd_calibrate,
     "school": cmd_school,
     "raw-features": cmd_raw_features,
+    "maskmlp": cmd_maskmlp,
     "model": cmd_model,
     "rank": cmd_rank,
     "reproduce": cmd_reproduce,
@@ -819,6 +855,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_raw.add_argument("--base", default="logistic")
     p_raw.add_argument("--repeats", type=int, default=10)
     p_raw.add_argument("--bootstrap", type=int, default=2000)
+
+    p_mask = sub.add_parser("maskmlp", help="compare MaskMLP variants with logistic and MLP")
+    p_mask.add_argument("--repeats", type=int, default=10)
+    p_mask.add_argument("--bootstrap", type=int, default=2000)
 
     p_model = sub.add_parser("model", help="train, inspect and verify a saved model")
     msub = p_model.add_subparsers(dest="model_command", required=True)

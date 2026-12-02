@@ -156,7 +156,7 @@ Implemented in `loader.join_raw_baseline_features` and measured with
 was **0.662 ± 0.008** with the raw t=0 measures and **0.662 ± 0.008** without;
 the paired 95% bootstrap interval was **[−0.000, +0.000]**, within noise.
 
-#### T32 · Masked-input pre-training (the paper's MaskMLP) — 5%
+#### T32 · Masked-input pre-training (the paper's MaskMLP) — 5% · ✅ shipped
 Reproduce the paper's method: pre-train an MLP on randomly masked inputs with a
 cosine-embedding loss between masked and unmasked embeddings, then fine-tune.
 Given F5's block missingness, also try masking whole blocks (the teacher
@@ -164,6 +164,13 @@ survey, the assessment session) rather than independent cells.
 *Done when:* implemented, compared against the plain MLP **and logistic** at 10
 repeats, and the result stated plainly whether or not it wins. The plain MLP
 already sits within noise of logistic with 3.5× its variance (F8).
+
+Implemented as `masked_mlp` and `masked_mlp_blocks`, with cosine-alignment
+pre-training and independent-cell versus whole-block masking. On 5-fold
+school-disjoint CV × 10 repeats, logistic scored **0.662 ± 0.008**, plain MLP
+**0.621 ± 0.027**, independent-mask MaskMLP **0.526 ± 0.023**, and block-mask
+MaskMLP **0.526 ± 0.023**. Both MaskMLP variants lose decisively to logistic;
+the paired intervals are approximately **[+0.050, +0.132]** for the gap.
 
 #### T33 · SHAP explanations — 2.5%
 Behind the `explain` extra.

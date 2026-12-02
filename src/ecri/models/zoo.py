@@ -15,6 +15,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.tree import DecisionTreeClassifier
 
 from ..features import NATIVE_NAN, PreprocessorConfig, build_preprocessor
+from ..masked_mlp import MaskedMLPClassifier
 
 
 @dataclass(frozen=True)
@@ -155,6 +156,32 @@ SPECS: tuple[ModelSpec, ...] = (
             max_iter=2000,
             early_stopping=True,
             n_iter_no_change=25,
+            random_state=seed,
+        ),
+    ),
+    ModelSpec(
+        "masked_mlp",
+        "MLP with independent-cell masked-input cosine pre-training",
+        "neural",
+        lambda seed: MaskedMLPClassifier(
+            hidden_layer_sizes=(32, 16),
+            alpha=1.0,
+            mask_mode="independent",
+            pretrain_epochs=40,
+            fine_tune_epochs=120,
+            random_state=seed,
+        ),
+    ),
+    ModelSpec(
+        "masked_mlp_blocks",
+        "MLP with whole-block masked-input cosine pre-training",
+        "neural",
+        lambda seed: MaskedMLPClassifier(
+            hidden_layer_sizes=(32, 16),
+            alpha=1.0,
+            mask_mode="blocks",
+            pretrain_epochs=40,
+            fine_tune_epochs=120,
             random_state=seed,
         ),
     ),

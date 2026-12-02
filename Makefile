@@ -1,4 +1,4 @@
-.PHONY: install data synth check eda baseline cv raw-features impute importance calibrate school model rank-demo test lint verify reproduce readme release-check all clean
+.PHONY: install data synth check eda baseline cv raw-features maskmlp impute importance calibrate school model rank-demo test lint verify reproduce readme release-check all clean
 
 PY := .venv/bin/python
 
@@ -28,6 +28,9 @@ cv:
 
 raw-features:
 	$(PY) -m ecri.cli raw-features --repeats 10
+
+maskmlp:
+	$(PY) -m ecri.cli maskmlp --repeats 10
 
 impute:
 	$(PY) -m ecri.cli impute --repeats 5
