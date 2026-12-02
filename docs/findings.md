@@ -582,3 +582,18 @@ Both MaskMLP variants were decisively below logistic under the paired bootstrap
 (gap about +0.091, 95% interval approximately [+0.050, +0.132]). The plain MLP
 remained within noise of logistic, while masked pre-training made this small,
 structured dataset worse rather than better. MaskMLP is not the model to ship.
+
+## F19 — Boosting and raw-gain regression do not change the model choice
+
+T29 evaluated XGBoost and LightGBM with the pinned boost extra under 5-fold
+school-disjoint CV × 10 repeats. Logistic scored **0.662 ± 0.008**, XGBoost
+**0.650 ± 0.006**, and LightGBM **0.634 ± 0.008**. Paired 95% intervals for
+logistic minus each booster were **[−0.025, +0.036]** and **[−0.014, +0.049]**;
+neither difference cleared noise.
+
+T30 predicted the raw Woodcock Word Identification gain (`t=1 − t=0`) using
+only baseline features. Repeated CV gave RMSE **8.158 ± 0.032**, MAE **6.443 ±
+0.027**, and R² **0.156 ± 0.007**. Thresholding the regression prediction
+produced AUC **0.687 ± 0.004**, versus **0.677 ± 0.006** for direct
+classification. The paired ΔAUC was **+0.010 [−0.002, +0.019]**, so the
+apparent gain is borderline and remains within noise after the rerun.

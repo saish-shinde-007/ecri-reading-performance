@@ -9,7 +9,18 @@ import warnings
 
 import pandas as pd
 
-from . import calibrate, clean, eda, evaluate, interpret, loader, paths, schema, split
+from . import (
+    calibrate,
+    clean,
+    eda,
+    evaluate,
+    gain_regression,
+    interpret,
+    loader,
+    paths,
+    schema,
+    split,
+)
 from .config import Config, load_config
 from .models import zoo
 from .models.baselines import results_table, run_baselines
@@ -232,6 +243,59 @@ def cmd_maskmlp(config: Config, args: argparse.Namespace) -> int:
         + "\n\n## Paired against `logistic`\n\n"
         + "\n".join(f"- {c.summary()}" for c in comparisons)
         + "\n"
+    )
+    print(f"wrote {paths.rel(out)}")
+    return 0
+
+
+def cmd_gain_regression(config: Config, args: argparse.Namespace) -> int:
+    """Predict raw t=0 to t=1 gain, then threshold the prediction."""
+    frame, dataset = _prepared(config)
+    if not paths.LONGITUDINAL_CSV.is_file():
+        raise FileNotFoundError(f"{paths.LONGITUDINAL_CSV} not found; run `make data`")
+    raw = pd.read_csv(paths.LONGITUDINAL_CSV)
+    X, _, _ = split.features_and_target(frame, config.target)
+    gain = gain_regression.load_gain_target(frame, paths.LONGITUDINAL_CSV)
+    gain_regression.assert_no_late_timepoint_leakage(X, raw)
+    result = gain_regression.evaluate_gain_regression(
+        X,
+        gain,
+        n_splits=config.split.n_folds,
+        n_repeats=args.repeats,
+        n_boot=args.bootstrap,
+        seed=config.seed,
+    )
+    print(
+        f"gain regression: RMSE {result.rmse_mean:.3f} ± {result.rmse_std:.3f}, "
+        f"MAE {result.mae_mean:.3f} ± {result.mae_std:.3f}, "
+        f"R² {result.r2_mean:.3f} ± {result.r2_std:.3f}"
+    )
+    print(
+        f"thresholded regression AUC {result.thresholded_roc_auc_mean:.3f} ± "
+        f"{result.thresholded_roc_auc_std:.3f}; direct classification "
+        f"{result.classifier_roc_auc_mean:.3f} ± {result.classifier_roc_auc_std:.3f}"
+    )
+    print(
+        f"paired thresholded-regression − classification AUC: "
+        f"{result.paired_auc_diff:+.3f} [{result.ci_low:+.3f}, {result.ci_high:+.3f}]"
+    )
+    paths.ensure_dirs()
+    out = paths.REPORTS / "gain_regression.md"
+    out.write_text(
+        f"# Raw gain regression\n\nSource: **{dataset.source}** data. Target gain: "
+        f"`RMwidRS@t1 - RMwidRS@t0`. {result.n_splits} folds x "
+        f"{result.n_repeats} repeats.\n\n"
+        "| Metric | Repeated-CV mean ± SD |\n|---|---:|\n"
+        f"| RMSE | {result.rmse_mean:.3f} ± {result.rmse_std:.3f} |\n"
+        f"| MAE | {result.mae_mean:.3f} ± {result.mae_std:.3f} |\n"
+        f"| R² | {result.r2_mean:.3f} ± {result.r2_std:.3f} |\n"
+        f"| Thresholded regression AUC | {result.thresholded_roc_auc_mean:.3f} ± "
+        f"{result.thresholded_roc_auc_std:.3f} |\n"
+        f"| Direct classification AUC | {result.classifier_roc_auc_mean:.3f} ± "
+        f"{result.classifier_roc_auc_std:.3f} |\n\n"
+        "The paired bootstrap interval for thresholded regression minus direct "
+        f"classification was **[{result.ci_low:+.3f}, {result.ci_high:+.3f}]** "
+        f"(Δ {result.paired_auc_diff:+.3f}).\n"
     )
     print(f"wrote {paths.rel(out)}")
     return 0
@@ -793,6 +857,7 @@ COMMANDS = {
     "school": cmd_school,
     "raw-features": cmd_raw_features,
     "maskmlp": cmd_maskmlp,
+    "gain-regression": cmd_gain_regression,
     "model": cmd_model,
     "rank": cmd_rank,
     "reproduce": cmd_reproduce,
@@ -859,6 +924,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_mask = sub.add_parser("maskmlp", help="compare MaskMLP variants with logistic and MLP")
     p_mask.add_argument("--repeats", type=int, default=10)
     p_mask.add_argument("--bootstrap", type=int, default=2000)
+
+    p_gain = sub.add_parser("gain-regression", help="evaluate regression on raw t0-to-t1 gain")
+    p_gain.add_argument("--repeats", type=int, default=10)
+    p_gain.add_argument("--bootstrap", type=int, default=2000)
 
     p_model = sub.add_parser("model", help="train, inspect and verify a saved model")
     msub = p_model.add_subparsers(dest="model_command", required=True)

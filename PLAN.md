@@ -129,7 +129,7 @@ not hand-typed.
 
 ### Sarvesh — 30%
 
-#### T29 · XGBoost and LightGBM — 1.5%
+#### T29 · XGBoost and LightGBM — 1.5% · ✅ shipped
 Install the `boost` extra and run both through `ecri cv`. The specs already
 exist in `zoo.py`. **Expectation (F8):** they are the same family as the two
 gradient-boosting entries already measured below logistic, so a tie is the
@@ -137,13 +137,25 @@ likely outcome — and a fine one to report.
 *Done when:* both appear in the comparison table at 10 repeats; one CI leg
 installs the extra.
 
-#### T30 · Regression on raw gain — 3%
+The boost extra is installed in the Python 3.12 CI leg. On 5-fold
+school-disjoint CV × 10 repeats, logistic scored **0.662 ± 0.008**, XGBoost
+**0.650 ± 0.006**, and LightGBM **0.634 ± 0.008**. Neither difference from
+logistic cleared the paired bootstrap interval: logistic − XGBoost
+**[−0.025, +0.036]**, logistic − LightGBM **[−0.014, +0.049]**.
+
+#### T30 · Regression on raw gain — 3% · ✅ shipped
 The label throws information away: it is `gain ≥ 27` (F1). Predict the gain
 itself from `ECRIRawData.csv` (t=1 minus t=0 as the **target only**), then
 threshold the prediction.
 *Done when:* RMSE/MAE/R² reported; the thresholded regressor is compared to
 direct classification on the same folds with the paired bootstrap; a test
 proves no t≥0.5 value reaches the features.
+
+`ecri gain-regression` now reports the real-data result: RMSE **8.158 ±
+0.032**, MAE **6.443 ± 0.027**, and R² **0.156 ± 0.007** over 10 repeats.
+Thresholded regression AUC was **0.687 ± 0.004** versus direct classification
+**0.677 ± 0.006**; paired ΔAUC **+0.010**, 95% CI **[−0.002, +0.019]**,
+within noise.
 
 #### T31 · Richer baseline features from the raw file — 2.5% · ✅ shipped
 `ECRIRawData.csv` holds `SAwsS` (word study) and `SArcS` (comprehension), which
