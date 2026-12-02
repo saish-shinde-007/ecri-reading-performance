@@ -145,11 +145,16 @@ threshold the prediction.
 direct classification on the same folds with the paired bootstrap; a test
 proves no t≥0.5 value reaches the features.
 
-#### T31 · Richer baseline features from the raw file — 2.5%
+#### T31 · Richer baseline features from the raw file — 2.5% · ✅ shipped
 `ECRIRawData.csv` holds `SAwsS` (word study) and `SArcS` (comprehension), which
 the analysis table drops. Join **t=0 rows only**.
 *Done when:* the two measures are joined; `assert_no_leakage` passes; a test
 proves a t≥0.5 row cannot enter the join; the effect is measured at 10 repeats.
+
+Implemented in `loader.join_raw_baseline_features` and measured with
+`ecri raw-features`: on 5-fold school-disjoint CV × 10 repeats, logistic AUC
+was **0.662 ± 0.008** with the raw t=0 measures and **0.662 ± 0.008** without;
+the paired 95% bootstrap interval was **[−0.000, +0.000]**, within noise.
 
 #### T32 · Masked-input pre-training (the paper's MaskMLP) — 5%
 Reproduce the paper's method: pre-train an MLP on randomly masked inputs with a

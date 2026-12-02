@@ -36,7 +36,9 @@ def cmd_synth(config: Config, args: argparse.Namespace) -> int:
         # the target's own measure. Everyone else is out of scope (F15).
         key = schema.BASELINE_OF_TARGET[config.target]
         in_scope = frame[frame[key].notna()]
-        columns = [schema.STUDENT_ID] + [c for c in schema.FEATURES if c in frame.columns]
+        columns = [schema.STUDENT_ID] + [
+            c for c in schema.FEATURES if c in frame.columns and frame[c].notna().any()
+        ]
         out = paths.INTERIM / "synthetic_rank_input.csv"
         in_scope[columns].to_csv(out, index=False)
         print(
@@ -150,8 +152,54 @@ def _prepared(config: Config) -> tuple[pd.DataFrame, loader.Dataset]:
     frame, report = clean.prepare(
         dataset.frame, config.target, max_missing_rate=config.max_missing_rate
     )
+    frame, added = loader.join_raw_baseline_features(frame)
+    if added:
+        print(f"joined raw baseline features: {', '.join(added)}")
     print(report.summary())
     return frame, dataset
+
+
+def cmd_raw_features(config: Config, args: argparse.Namespace) -> int:
+    """Measure the two safe t=0 raw-file features against the current set."""
+    dataset = _load(config, allow_synthetic=False)
+    frame, report = clean.prepare(
+        dataset.frame, config.target, max_missing_rate=config.max_missing_rate
+    )
+    if not paths.LONGITUDINAL_CSV.is_file():
+        raise FileNotFoundError(f"{paths.LONGITUDINAL_CSV} not found; run `make data`")
+    raw = pd.read_csv(paths.LONGITUDINAL_CSV)
+    results, _ = evaluate.compare_raw_baseline_features(
+        frame,
+        raw,
+        config.target,
+        base=args.base,
+        strategy=config.split.strategy,
+        n_folds=config.split.n_folds,
+        repeats=args.repeats,
+        seed=config.seed,
+    )
+    table = evaluate.results_table(results)
+    print(report.summary())
+    print(f"\n{table.round(3).to_string()}")
+    comparisons = evaluate.compare_to_reference(
+        results, "current_features", n_boot=args.bootstrap, seed=config.seed
+    )
+    for comparison in comparisons:
+        print(f"  {comparison.summary()}")
+    paths.ensure_dirs()
+    out = paths.REPORTS / "raw_features.md"
+    out.write_text(
+        f"# Raw baseline features\n\nSource: **{dataset.source}** data. "
+        f"Estimator: `{args.base}`. Target: `{config.target}`. "
+        f"{config.split.n_folds} folds x {args.repeats} repeats, "
+        f"`{config.split.strategy}`-split.\n\n"
+        + to_markdown(table.round(3))
+        + "\n\n## Paired against `current_features`\n\n"
+        + "\n".join(f"- {c.summary()}" for c in comparisons)
+        + "\n"
+    )
+    print(f"wrote {paths.rel(out)}")
+    return 0
 
 
 def _model_names(requested: str | None) -> list[str]:
@@ -708,6 +756,7 @@ COMMANDS = {
     "importance": cmd_importance,
     "calibrate": cmd_calibrate,
     "school": cmd_school,
+    "raw-features": cmd_raw_features,
     "model": cmd_model,
     "rank": cmd_rank,
     "reproduce": cmd_reproduce,
@@ -765,6 +814,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_sch.add_argument("--base", default="logistic")
     p_sch.add_argument("--repeats", type=int, default=5)
     p_sch.add_argument("--bootstrap", type=int, default=2000)
+
+    p_raw = sub.add_parser("raw-features", help="measure safe t=0 features from ECRIRawData.csv")
+    p_raw.add_argument("--base", default="logistic")
+    p_raw.add_argument("--repeats", type=int, default=10)
+    p_raw.add_argument("--bootstrap", type=int, default=2000)
 
     p_model = sub.add_parser("model", help="train, inspect and verify a saved model")
     msub = p_model.add_subparsers(dest="model_command", required=True)

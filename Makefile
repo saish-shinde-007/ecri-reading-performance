@@ -1,4 +1,4 @@
-.PHONY: install data synth check eda baseline cv impute importance calibrate school model rank-demo test lint verify reproduce readme release-check all clean
+.PHONY: install data synth check eda baseline cv raw-features impute importance calibrate school model rank-demo test lint verify reproduce readme release-check all clean
 
 PY := .venv/bin/python
 
@@ -25,6 +25,9 @@ baseline:
 # Phase 2. Every comparison is repeated CV on shared folds (docs/findings.md F8).
 cv:
 	$(PY) -m ecri.cli cv --repeats 5
+
+raw-features:
+	$(PY) -m ecri.cli raw-features --repeats 10
 
 impute:
 	$(PY) -m ecri.cli impute --repeats 5

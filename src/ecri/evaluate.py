@@ -298,6 +298,34 @@ SCHOOL_CONTEXT_VARIANTS: dict[str, tuple[bool | None, str]] = {
 }
 
 
+def compare_raw_baseline_features(
+    frame: pd.DataFrame,
+    raw: pd.DataFrame,
+    target: str,
+    *,
+    base: str = "logistic",
+    strategy: str = "school",
+    n_folds: int = 5,
+    repeats: int = 10,
+    seed: int = 20260101,
+) -> tuple[dict[str, CVResult], FoldPlan]:
+    """Compare the existing contract with the two safe t=0 raw features."""
+    from .loader import join_raw_baseline_features
+
+    enriched, added = join_raw_baseline_features(frame, raw=raw)
+    if set(added) != {"SAwsS", "SArcS"}:
+        raise ValueError("raw baseline feature join did not add both SAwsS and SArcS")
+    X, y, groups = split.features_and_target(frame, target)
+    plan = make_fold_plan(
+        X, y, groups, strategy=strategy, n_folds=n_folds, repeats=repeats, seed=seed
+    )
+    X_plus, y_plus, _ = split.features_and_target(enriched, target)
+    return {
+        "current_features": cross_validate(X, y, plan, base, seed=seed, label="current_features"),
+        "plus_raw_t0": cross_validate(X_plus, y_plus, plan, base, seed=seed, label="plus_raw_t0"),
+    }, plan
+
+
 def compare_school_context(
     frame: pd.DataFrame,
     target: str,

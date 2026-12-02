@@ -52,7 +52,7 @@ def test_analysis_columns_cover_every_student_feature_and_target():
     student_level = set(schema.FEATURES) - set(schema.SCHOOL_NUMERIC)
     assert student_level <= set(schema.ANALYSIS_COLUMNS)
     assert set(schema.TARGETS) <= set(schema.ANALYSIS_COLUMNS)
-    assert len(schema.ANALYSIS_COLUMNS) == len(set(schema.ANALYSIS_COLUMNS)) == 30
+    assert len(schema.ANALYSIS_COLUMNS) == len(set(schema.ANALYSIS_COLUMNS)) == 32
 
 
 def test_school_context_comes_from_the_join_not_the_published_table():

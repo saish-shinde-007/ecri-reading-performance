@@ -55,6 +55,12 @@ def test_empty_feature_set_rejected():
         features.build_preprocessor(pd.DataFrame(index=range(3)))
 
 
+def test_raw_baseline_columns_are_contract_features(split_data):
+    X = split_data.X_train.assign(SAwsS=500.0, SArcS=500.0)
+    pre = features.build_preprocessor(X)
+    assert np.isfinite(pre.fit_transform(X)).all()
+
+
 def test_all_missing_column_survives_imputation(split_data):
     X = split_data.X_train.copy()
     X.loc[:, "ORFwc"] = np.nan

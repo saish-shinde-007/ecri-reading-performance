@@ -32,7 +32,11 @@ class Dataset:
 
 def validate(frame: pd.DataFrame, *, require_targets: bool = True) -> None:
     """Fail loudly on anything downstream code assumes."""
-    missing = [c for c in schema.ANALYSIS_COLUMNS if c not in frame.columns]
+    missing = [
+        c
+        for c in schema.ANALYSIS_COLUMNS
+        if c not in frame.columns and c not in schema.RAW_BASELINE_FEATURES
+    ]
     if require_targets and missing:
         raise ContractError(f"missing contract columns: {missing}")
 
@@ -123,3 +127,37 @@ def join_school_meta(
     )
     joined.index = frame.index
     return joined, columns
+
+
+def join_raw_baseline_features(
+    frame: pd.DataFrame,
+    *,
+    raw: pd.DataFrame | None = None,
+    raw_path: Path | None = None,
+) -> tuple[pd.DataFrame, list[str]]:
+    """Join the raw file's two dropped assessments, using only ``t == 0``.
+
+    ``Wave`` is deliberately not used here: it is a recruitment group, not a
+    measurement time.  Keeping the time filter in this function makes the
+    prediction boundary explicit and gives callers one safe join to reuse.
+    """
+    if raw is None:
+        csv_path = raw_path or paths.LONGITUDINAL_CSV
+        if not csv_path.is_file():
+            return frame, []
+        raw = pd.read_csv(csv_path)
+
+    required = {schema.STUDENT_ID, "t", "SAwsS", "SArcS"}
+    missing = sorted(required - set(raw.columns))
+    if missing:
+        raise ContractError(f"raw file missing columns needed for baseline join: {missing}")
+
+    baseline = raw.loc[raw["t"] == 0, [schema.STUDENT_ID, "SAwsS", "SArcS"]].copy()
+    if baseline[schema.STUDENT_ID].duplicated().any():
+        raise ContractError("raw baseline join has duplicate StuID values at t=0")
+
+    joined = frame.merge(baseline, on=schema.STUDENT_ID, how="left", sort=False)
+    if len(joined) != len(frame):
+        raise ContractError("raw baseline join changed the number of analysis rows")
+    joined.index = frame.index
+    return joined, [c for c in ("SAwsS", "SArcS") if c in joined.columns]

@@ -551,3 +551,16 @@ students instead of flagging them (F11). A student whose score sits within a
 tree's worth of a fixed cut is not meaningfully on either side of it. The
 reproduction gate checks thresholded counts strictly on the recording
 architecture and reports them elsewhere (docs/reproducibility.md §5).
+
+## F17 — The two dropped t=0 assessments add no measurable signal
+
+`SAwsS` (word study) and `SArcS` (reading comprehension) are now joined from
+`ECRIRawData.csv` after filtering strictly to `t=0`; `Wave` is never used as a
+time point. The join preserves the analysis rows and passes the leakage guard,
+with tests proving a `t≥0.5` row cannot supply either value.
+
+On the pinned real data, logistic regression under 5-fold school-disjoint CV
+and 10 repeats scored **0.662 ± 0.008** with the two measures and **0.662 ±
+0.008** with the current feature set. The paired 95% bootstrap interval was
+**[−0.000, +0.000]**: the richer baseline is safe, but within noise, so it is
+not evidence for changing the deployed feature set by itself.
