@@ -802,6 +802,24 @@ def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_model_card(config: Config, args: argparse.Namespace) -> int:
+    """Generate the model card from a sidecar and T34's fairness table."""
+    from pathlib import Path
+
+    from . import model_card, persist
+
+    directory = Path(args.dir) if args.dir else persist.default_dir("logistic", config.target)
+    metadata = persist.read_metadata(directory)
+    fairness = model_card.load_fairness(args.fairness)
+    text = model_card.render(metadata, fairness, bundle_dir=paths.rel(directory))
+    out = args.out or paths.ROOT / "docs" / "model_card.md"
+    out = paths.ROOT / out if not out.is_absolute() else out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(text)
+    print(f"wrote {paths.rel(out)} from {paths.rel(directory / persist.META_FILE)}")
+    return 0
+
+
 def _cmd_model(config: Config, args: argparse.Namespace) -> int:
     """Train, inspect or verify a saved model bundle."""
     import json
@@ -1039,6 +1057,7 @@ def _user_facing(command):
 
 
 cmd_model = _user_facing(_cmd_model)
+cmd_model_card = _user_facing(_cmd_model_card)
 cmd_rank = _user_facing(_cmd_rank)
 cmd_reproduce = _user_facing(_cmd_reproduce)
 cmd_readme = _user_facing(_cmd_readme)
@@ -1061,6 +1080,7 @@ COMMANDS = {
     "maskmlp": cmd_maskmlp,
     "gain-regression": cmd_gain_regression,
     "model": cmd_model,
+    "model-card": cmd_model_card,
     "rank": cmd_rank,
     "reproduce": cmd_reproduce,
     "readme": cmd_readme,
@@ -1160,6 +1180,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver = msub.add_parser("verify", help="check a bundle's integrity")
     p_ver.add_argument("dir", nargs="?", help="bundle directory")
     p_ver.add_argument("--cv", action="store_true", help="also reproduce the recorded CV AUC")
+
+    p_card = sub.add_parser("model-card", help="generate docs/model_card.md from model metadata")
+    p_card.add_argument("dir", nargs="?", help="bundle directory")
+    p_card.add_argument(
+        "--fairness",
+        type=paths.ROOT.joinpath,
+        default=paths.REPORTS / "fairness_slices.csv",
+        help="T34 fairness CSV (default: reports/fairness_slices.csv)",
+    )
+    p_card.add_argument(
+        "--out",
+        type=paths.ROOT.joinpath,
+        default=paths.ROOT / "docs" / "model_card.md",
+        help="model-card destination (default: docs/model_card.md)",
+    )
 
     p_rank = sub.add_parser("rank", help="rank students from a CSV, most at risk first")
     p_rank.add_argument("input", help="CSV of students: an id column plus model inputs")

@@ -227,13 +227,18 @@ tasks and split modes. Its side-by-side table documents the unresolved gaps to
 the paper's point estimates; FreeLunch remains within noise under every mode
 (F22).
 
-#### T36 · Model card and ethics statement — 1.5%
+#### T36 · Model card and ethics statement — 1.5% · ✅ shipped
 Intended use, population (946 Tier-2 at-risk readers, 44 schools), performance
 with intervals, slice results from T34, and the limits: a 0.66-AUC ranker is a
 prompt to look more closely, never a placement decision. Must state the cost
 ratio behind any threshold (F11).
 *Done when:* `docs/model_card.md` exists, reads its numbers from the T27
 sidecar, and the app links to it.
+
+`ecri model-card` now renders [docs/model_card.md](docs/model_card.md) from a
+saved `model.json` and T34's machine-readable slice table. `make model-card`
+trains a 10-repeat sidecar and regenerates both sources. The future app's
+visible model-card link remains specified in [docs/inference.md](docs/inference.md).
 
 #### T37 · Streamlit app — 5%
 The proposal's "Early Reading Risk Predictor", built on T28. **Frame it as a

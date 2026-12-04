@@ -95,6 +95,10 @@ To use the model from code — loading it, ranking students, reading its
 metadata — see **[docs/inference.md](docs/inference.md)**, the contract the app
 and the model card are built on.
 
+Before presenting or acting on any score, read the generated
+**[model card](docs/model_card.md)**: intended use, scope, measured uncertainty,
+slice results, and the cost assumption behind any threshold.
+
 No data needed — everything falls back to a synthetic generator built from the
 real file's aggregate statistics, and says so loudly on every run. For real
 numbers:

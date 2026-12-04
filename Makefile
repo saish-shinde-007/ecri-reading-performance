@@ -1,4 +1,4 @@
-.PHONY: install data synth check eda baseline cv raw-features maskmlp gain-regression impute importance explain fairness calibrate school paper-replication model rank-demo test lint verify reproduce readme release-check all clean
+.PHONY: install data synth check eda baseline cv raw-features maskmlp gain-regression impute importance explain fairness calibrate school paper-replication model model-card rank-demo test lint verify reproduce readme release-check all clean
 
 PY := .venv/bin/python
 
@@ -61,6 +61,12 @@ model:
 	$(PY) -m ecri.cli model train --repeats 5
 	$(PY) -m ecri.cli model verify
 
+# T36: train a 10-repeat sidecar, then render the card from it and T34's CSV.
+model-card: fairness
+	$(PY) -m ecri.cli model train --repeats 10
+	$(PY) -m ecri.cli model verify
+	$(PY) -m ecri.cli model-card
+
 rank-demo: model
 	$(PY) -m ecri.cli synth --features-only --rows 300
 	$(PY) -m ecri.cli rank data/interim/synthetic_rank_input.csv --budget 20
@@ -91,7 +97,7 @@ release-check: lint test
 	$(PY) -m ecri.cli reproduce
 
 # Every report in reports/, plus the saved model, regenerated from scratch.
-all: check eda baseline cv impute importance calibrate school paper-replication model
+all: check eda baseline cv impute importance calibrate school paper-replication model-card
 
 clean:
 	rm -rf reports/figures/*.png reports/*.md reports/*.csv data/interim/* data/processed/*

@@ -136,6 +136,39 @@ def test_paper_replication_writes_side_by_side_report(capsys, monkeypatch):
     assert "published versus replicated" in capsys.readouterr().out
 
 
+def test_model_card_reads_sidecar_and_fairness_csv(bundle_dir, tmp_path, capsys):
+    import pandas as pd
+
+    fairness = tmp_path / "fairness.csv"
+    pd.DataFrame(
+        {
+            "slice": ["LEP"],
+            "group": [1],
+            "n": [20],
+            "auc": [0.7],
+            "auc_low": [0.6],
+            "auc_high": [0.8],
+            "recall_at_risk": [0.7],
+            "recall_gap_low": [0.1],
+            "recall_gap_high": [0.3],
+            "recall_gap_verdict": ["gap clears noise"],
+        }
+    ).to_csv(fairness, index=False)
+    out = tmp_path / "model_card.md"
+    args = [
+        "-q",
+        "model-card",
+        str(bundle_dir),
+        "--fairness",
+        str(fairness),
+        "--out",
+        str(out),
+    ]
+    assert cli.main(args) == 0
+    assert out.is_file()
+    assert "from" in capsys.readouterr().out
+
+
 def test_model_train_show_verify_then_rank(tmp_path, capsys):
     import pandas as pd
 

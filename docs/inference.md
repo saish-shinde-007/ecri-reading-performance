@@ -8,7 +8,8 @@ need from the model, in one place. Built in T27 (`ecri/persist.py`) and T28
 **Short version:** run `make model`, load the result with
 `persist.load_bundle()`, call `inference.rank(records, bundle, budget=k)`, show
 the table it returns — including its `notes` column — and read the model card's
-numbers from `model.json`.
+numbers from `model.json`. The generated [model card](model_card.md) is the
+human-facing statement of those numbers, scope, fairness slices, and limits.
 
 ---
 
@@ -169,7 +170,8 @@ The checklist from #10, against this contract:
 - [ ] Banner when `metadata["data"]["source"] != "real"`.
 - [ ] Never show a bare yes/no. If a threshold appears at all, show
       `operating_points.recommended_cost_ratio` beside it.
-- [ ] Link to `docs/model_card.md`.
+- [ ] Link to [`docs/model_card.md`](model_card.md) from the app's visible
+      limits/help area; do not hide it behind an upload or result state.
 - [ ] For a quick input file: `ecri synth --features-only` writes one, drawn
       from in-scope students (a baseline Woodcock score) so the queue looks the
       way it should in real use.
