@@ -83,6 +83,21 @@ def test_importance_writes_a_report(capsys):
     assert "above noise" in capsys.readouterr().out
 
 
+def test_fairness_writes_slice_report(capsys, monkeypatch):
+    import numpy as np
+    import pandas as pd
+
+    monkeypatch.setattr(
+        loader,
+        "load_school_meta",
+        lambda: pd.DataFrame({"SchlID": np.arange(1, 45), "FreeLunch": np.linspace(0.1, 0.9, 44)}),
+    )
+    assert cli.main(["-q", "fairness", "--repeats", "1", "--bootstrap", "20"]) == 0
+    assert (paths.REPORTS / "fairness.md").is_file()
+    assert (paths.REPORTS / "fairness_slices.csv").is_file()
+    assert "within noise" in capsys.readouterr().out or "cleared noise" in capsys.readouterr().out
+
+
 def test_calibrate_states_its_cost_assumption(capsys):
     assert cli.main(["-q", "calibrate", "--repeats", "1", "--cost-ratio", "2"]) == 0
     out = capsys.readouterr().out

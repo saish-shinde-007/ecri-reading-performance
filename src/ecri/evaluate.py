@@ -383,7 +383,7 @@ def warnings_for(results: dict[str, CVResult]) -> list[str]:
 def oof_frame(result: CVResult, frame: pd.DataFrame, target: str) -> pd.DataFrame:
     """Per-student out-of-fold scores, for calibration and slice analysis."""
     out = pd.DataFrame({"y_true": result.y_true, "score": result.mean_scores}, index=frame.index)
-    for column in (schema.SCHOOL_ID, "Tier", "LEP", "SpEd", "Gender", "Tx"):
+    for column in (schema.SCHOOL_ID, "Tier", "LEP", "SpEd", "Gender", "Tx", "FreeLunch"):
         if column in frame.columns:
             out[column] = frame[column].to_numpy()
     out.attrs["target"] = target

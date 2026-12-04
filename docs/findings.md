@@ -611,3 +611,27 @@ the held-out AUC loss after shuffling a raw column. `rcmistot` is the clearest
 warning—its permutation mean drop is smaller than its SD—so its higher SHAP
 rank is not evidence that it is a stable driver. The command writes both a
 global summary plot and a long-form per-student explanation table.
+
+## F21 — AUC is similar across slices, but at-risk recall is not uniform
+
+T34 evaluates logistic out-of-fold predictions across LEP, SpEd, Gender, Tx,
+and school free-lunch terciles using 5-fold school-disjoint CV × 10 repeats and
+student bootstrap intervals. No slice's AUC gap versus the rest cleared noise.
+Free-lunch terciles and Gender were also within noise for recall-at-risk.
+
+Recall-at-risk gaps did clear noise for the binary LEP, SpEd, and Tx slices:
+
+| Slice | Recall at-risk | Gap vs rest | 95% gap interval |
+|---|---:|---:|---:|
+| LEP = 1 | 0.712 | +0.198 | [+0.091, +0.297] |
+| LEP = 0 | 0.515 | −0.190 | [−0.287, −0.087] |
+| SpEd = 1 | 0.783 | +0.249 | [+0.113, +0.370] |
+| SpEd = 0 | 0.535 | −0.231 | [−0.361, −0.093] |
+| Tx = 1 | 0.475 | −0.142 | [−0.234, −0.051] |
+| Tx = 0 | 0.617 | +0.142 | [+0.054, +0.238] |
+
+The complementary signs are expected for binary partitions, but the practical
+message is not neutral: at the default 0.5 cut, the ranker's ability to catch
+at-risk students varies by intervention arm and observed student groups. The
+small SpEd slice (n=71) has especially wide uncertainty. These are routing
+risks for the model card, not evidence that the AUC ranker is universally fair.

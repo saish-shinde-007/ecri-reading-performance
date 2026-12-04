@@ -198,13 +198,21 @@ and `rcmistot` (17 vs 11); the report explains that SHAP shares credit among
 correlated inputs while permutation measures held-out ranking disruption, and
 that `rcmistot` is not stable because its permutation SD exceeds its mean.
 
-#### T34 · Fairness slice analysis — 3%
+#### T34 · Fairness slice analysis — 3% · ✅ shipped
 Per-slice AUC and recall-at-risk for `LEP`, `SpEd`, `Gender`, `Tx`, and school
 free-lunch tercile. Use `evaluate.oof_frame()`, which already carries these
 columns. A tool that routes support to children must not work noticeably worse
 for one group.
 *Done when:* a slice table with bootstrap intervals per slice; any gap larger
 than the noise is called out in the model card.
+
+`ecri fairness` writes `reports/fairness.md` and
+`reports/fairness_slices.csv`. On 5-fold school-disjoint CV × 10 repeats, no
+AUC gap cleared its 95% bootstrap interval. Recall-at-risk gaps did clear noise
+for LEP, SpEd, and Tx (the largest were SpEd=1 versus the rest, +0.249
+[+0.113, +0.370], and SpEd=0, −0.231 [−0.361, −0.093]); free-lunch terciles
+and Gender were within noise. These recall differences are called out for the
+model card rather than hidden by pooled AUC.
 
 #### T35 · Replicate the paper's numbers — 4%
 Compare against the published School-split and student-split results, under

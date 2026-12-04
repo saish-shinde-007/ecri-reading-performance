@@ -543,6 +543,52 @@ def cmd_explain(config: Config, args: argparse.Namespace) -> int:  # pragma: no 
     return 0
 
 
+def cmd_fairness(config: Config, args: argparse.Namespace) -> int:
+    """Measure out-of-fold AUC and at-risk recall across required slices."""
+    frame, dataset = _prepared(config)
+    from . import fairness
+
+    frame, added = loader.join_school_meta(frame)
+    if "FreeLunch" not in added and "FreeLunch" not in frame:
+        raise FileNotFoundError("MetaData.csv is required for the free-lunch fairness slice")
+    results, _ = evaluate.run_models(
+        frame,
+        config.target,
+        ["logistic"],
+        strategy=config.split.strategy,
+        n_folds=config.split.n_folds,
+        repeats=args.repeats,
+        seed=config.seed,
+    )
+    oof = evaluate.oof_frame(results["logistic"], frame, config.target)
+    table = fairness.analyze(oof, n_boot=args.bootstrap, seed=config.seed)
+    paths.ensure_dirs()
+    csv_path = paths.REPORTS / "fairness_slices.csv"
+    table.to_csv(csv_path, index=False)
+    out = paths.REPORTS / "fairness.md"
+    notable = table[
+        (table["auc_gap_verdict"] == "gap clears noise")
+        | (table["recall_gap_verdict"] == "gap clears noise")
+    ]
+    verdict = (
+        "No subgroup gap cleared its bootstrap noise interval."
+        if notable.empty
+        else f"{len(notable)} subgroup gap(s) cleared noise; see the table below."
+    )
+    out.write_text(
+        f"# Fairness slices — logistic\n\nSource: **{dataset.source}** data. "
+        f"Target: `{config.target}`. {config.split.n_folds} folds x {args.repeats} "
+        f"repeats, `{config.split.strategy}` split. Intervals are 95% bootstrap "
+        "intervals over students within each slice.\n\n"
+        f"{verdict}\n\n"
+        + to_markdown(table.round(3))
+        + f"\n\nMachine-readable output: `{paths.rel(csv_path)}`.\n"
+    )
+    print(table.round(3).to_string(index=False))
+    print(f"\n{verdict}\nwrote {paths.rel(out)} and {paths.rel(csv_path)}")
+    return 0
+
+
 def cmd_calibrate(config: Config, args: argparse.Namespace) -> int:
     """Reliability curves and a cost-justified threshold for one model."""
     frame, dataset = _prepared(config)
@@ -915,6 +961,7 @@ COMMANDS = {
     "impute": cmd_impute,
     "importance": cmd_importance,
     "explain": cmd_explain,
+    "fairness": cmd_fairness,
     "calibrate": cmd_calibrate,
     "school": cmd_school,
     "raw-features": cmd_raw_features,
@@ -966,6 +1013,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp = sub.add_parser("explain", help="write SHAP explanations; requires the explain extra")
     p_exp.add_argument("--repeats", type=int, default=3, help="repeats for permutation comparison")
     p_exp.add_argument("--top", type=int, default=14, help="features in the summary plot")
+
+    p_fair = sub.add_parser("fairness", help="evaluate fairness slices with bootstrap intervals")
+    p_fair.add_argument("--repeats", type=int, default=10)
+    p_fair.add_argument("--bootstrap", type=int, default=2000)
 
     p_cal = sub.add_parser("calibrate", help="reliability curves and threshold selection")
     p_cal.add_argument("--model", default="logistic")
