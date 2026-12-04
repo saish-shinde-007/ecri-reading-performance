@@ -597,3 +597,17 @@ only baseline features. Repeated CV gave RMSE **8.158 ± 0.032**, MAE **6.443 ±
 produced AUC **0.687 ± 0.004**, versus **0.677 ± 0.006** for direct
 classification. The paired ΔAUC was **+0.010 [−0.002, +0.019]**, so the
 apparent gain is borderline and remains within noise after the rerun.
+
+## F20 — SHAP and permutation importance broadly agree, with known rank shifts
+
+T33's logistic SHAP explanation on the pinned real data has Spearman **ρ =
+0.828** with the held-out permutation ranking. `RMwidRS` is first under both
+methods. The largest shifts are `grp_rate` (SHAP rank 8 vs permutation 17),
+`SpEd` (15 vs 6), and `rcmistot` (17 vs 11).
+
+This is not a contradiction: SHAP measures average contribution in the fitted
+model and can share credit among correlated inputs, while permutation measures
+the held-out AUC loss after shuffling a raw column. `rcmistot` is the clearest
+warning—its permutation mean drop is smaller than its SD—so its higher SHAP
+rank is not evidence that it is a stable driver. The command writes both a
+global summary plot and a long-form per-student explanation table.

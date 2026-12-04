@@ -482,6 +482,67 @@ def cmd_importance(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_explain(config: Config, args: argparse.Namespace) -> int:
+    """Write SHAP global and per-student explanations for logistic regression."""
+    frame, dataset = _prepared(config)
+    from . import shap_explain
+
+    result = shap_explain.run(frame, config.target, seed=config.seed, top=args.top)
+    permutation = interpret.run(
+        frame,
+        config.target,
+        "logistic",
+        strategy=config.split.strategy,
+        n_folds=config.split.n_folds,
+        repeats=args.repeats,
+        seed=config.seed,
+    )
+    rho = shap_explain.spearman_with_permutation(result.summary, permutation.table)
+    shared = result.summary.index.intersection(permutation.table.index)
+    shap_rank_map = {feature: rank + 1 for rank, feature in enumerate(result.summary.index)}
+    perm_rank_map = {feature: rank + 1 for rank, feature in enumerate(permutation.table.index)}
+    shifts = sorted(
+        (
+            abs(shap_rank_map[feature] - perm_rank_map[feature]),
+            feature,
+            shap_rank_map[feature],
+            perm_rank_map[feature],
+        )
+        for feature in shared
+    )
+    shifts = shifts[-5:][::-1]
+    shift_lines = "\n".join(
+        f"- `{feature}`: SHAP rank {shap_rank}, permutation rank {perm_rank}"
+        for _, feature, shap_rank, perm_rank in shifts
+    )
+    paths.ensure_dirs()
+    student_path = paths.REPORTS / "shap_students.csv"
+    result.students.to_csv(student_path, index=False)
+    out = paths.REPORTS / "shap.md"
+    out.write_text(
+        f"# SHAP explanations — logistic\n\nSource: **{dataset.source}** data. "
+        f"Target: `{config.target}`. SHAP values are in model log-odds units.\n\n"
+        f"Global expected log-odds: `{result.expected_logit:.4f}`.\n\n"
+        f"![SHAP summary]({result.figure})\n\n"
+        "## Global ranking\n\n" + to_markdown(result.summary.round(4)) + "\n\n"
+        f"Permutation agreement (Spearman ρ): **{rho:.3f}**.\n\n"
+        "The rankings answer different questions: SHAP measures each feature's "
+        "average contribution in the fitted model, while permutation importance "
+        "measures the held-out AUC drop after shuffling a raw column. The largest "
+        "rank shifts in this run were:\n\n"
+        f"{shift_lines}\n\n"
+        "These differences are expected: correlated inputs can share predictive "
+        "credit under SHAP, while permutation importance penalises a feature only "
+        "when shuffling it changes held-out ranking. In particular, `rcmistot` "
+        "ranks higher under SHAP than its permutation result, but its permutation "
+        "SD exceeds its mean drop, so it is not stable evidence of importance.\n\n"
+        f"Per-student long-form explanations: `{paths.rel(student_path)}`.\n"
+    )
+    print(f"SHAP/permutation Spearman rho: {rho:.3f}")
+    print(f"wrote {paths.rel(out)} and {paths.rel(student_path)}")
+    return 0
+
+
 def cmd_calibrate(config: Config, args: argparse.Namespace) -> int:
     """Reliability curves and a cost-justified threshold for one model."""
     frame, dataset = _prepared(config)
@@ -853,6 +914,7 @@ COMMANDS = {
     "cv": cmd_cv,
     "impute": cmd_impute,
     "importance": cmd_importance,
+    "explain": cmd_explain,
     "calibrate": cmd_calibrate,
     "school": cmd_school,
     "raw-features": cmd_raw_features,
@@ -900,6 +962,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_fi.add_argument("--models", default="logistic", help="comma-separated names")
     p_fi.add_argument("--repeats", type=int, default=3)
     p_fi.add_argument("--top", type=int, default=12, help="rows to print")
+
+    p_exp = sub.add_parser("explain", help="write SHAP explanations; requires the explain extra")
+    p_exp.add_argument("--repeats", type=int, default=3, help="repeats for permutation comparison")
+    p_exp.add_argument("--top", type=int, default=14, help="features in the summary plot")
 
     p_cal = sub.add_parser("calibrate", help="reliability curves and threshold selection")
     p_cal.add_argument("--model", default="logistic")

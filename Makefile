@@ -1,4 +1,4 @@
-.PHONY: install data synth check eda baseline cv raw-features maskmlp gain-regression impute importance calibrate school model rank-demo test lint verify reproduce readme release-check all clean
+.PHONY: install data synth check eda baseline cv raw-features maskmlp gain-regression impute importance explain calibrate school model rank-demo test lint verify reproduce readme release-check all clean
 
 PY := .venv/bin/python
 
@@ -40,6 +40,9 @@ impute:
 
 importance:
 	$(PY) -m ecri.cli importance --models logistic,random_forest --repeats 3
+
+explain:
+	$(PY) -m ecri.cli explain --repeats 3
 
 calibrate:
 	$(PY) -m ecri.cli calibrate --repeats 5

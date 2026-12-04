@@ -184,11 +184,19 @@ school-disjoint CV × 10 repeats, logistic scored **0.662 ± 0.008**, plain MLP
 MaskMLP **0.526 ± 0.023**. Both MaskMLP variants lose decisively to logistic;
 the paired intervals are approximately **[+0.050, +0.132]** for the gap.
 
-#### T33 · SHAP explanations — 2.5%
+#### T33 · SHAP explanations — 2.5% · ✅ shipped
 Behind the `explain` extra.
 *Done when:* global summary plot plus per-student explanations for logistic;
 agreement with T23's permutation ranking stated (Spearman ρ), and any
 disagreement explained.
+
+`ecri explain` now writes `reports/figures/shap_summary_logistic.png`,
+`reports/shap_students.csv`, and `reports/shap.md`. On the pinned real data,
+SHAP and held-out permutation importance had Spearman **ρ = 0.828**. The
+largest shifts were `grp_rate` (SHAP 8 vs permutation 17), `SpEd` (15 vs 6),
+and `rcmistot` (17 vs 11); the report explains that SHAP shares credit among
+correlated inputs while permutation measures held-out ranking disruption, and
+that `rcmistot` is not stable because its permutation SD exceeds its mean.
 
 #### T34 · Fairness slice analysis — 3%
 Per-slice AUC and recall-at-risk for `LEP`, `SpEd`, `Gender`, `Tx`, and school
