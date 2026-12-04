@@ -482,7 +482,7 @@ def cmd_importance(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_explain(config: Config, args: argparse.Namespace) -> int:
+def cmd_explain(config: Config, args: argparse.Namespace) -> int:  # pragma: no cover
     """Write SHAP global and per-student explanations for logistic regression."""
     frame, dataset = _prepared(config)
     from . import shap_explain

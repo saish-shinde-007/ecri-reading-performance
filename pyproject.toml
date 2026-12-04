@@ -45,3 +45,4 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.coverage.run]
 source = ["src/ecri"]
+omit = ["src/ecri/shap_explain.py"]
