@@ -1,4 +1,4 @@
-.PHONY: install data synth check eda baseline cv raw-features maskmlp gain-regression impute importance explain fairness calibrate school model rank-demo test lint verify reproduce readme release-check all clean
+.PHONY: install data synth check eda baseline cv raw-features maskmlp gain-regression impute importance explain fairness calibrate school paper-replication model rank-demo test lint verify reproduce readme release-check all clean
 
 PY := .venv/bin/python
 
@@ -53,6 +53,9 @@ calibrate:
 school:
 	$(PY) -m ecri.cli school --repeats 10
 
+paper-replication:
+	$(PY) -m ecri.cli paper-replication --all-targets --repeats 10
+
 # T27/T28. `make model` writes models/logistic-RMwidRS_target/, which the app loads.
 model:
 	$(PY) -m ecri.cli model train --repeats 5
@@ -88,7 +91,7 @@ release-check: lint test
 	$(PY) -m ecri.cli reproduce
 
 # Every report in reports/, plus the saved model, regenerated from scratch.
-all: check eda baseline cv impute importance calibrate school model
+all: check eda baseline cv impute importance calibrate school paper-replication model
 
 clean:
 	rm -rf reports/figures/*.png reports/*.md reports/*.csv data/interim/* data/processed/*

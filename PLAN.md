@@ -214,12 +214,18 @@ for LEP, SpEd, and Tx (the largest were SpEd=1 versus the rest, +0.249
 and Gender were within noise. These recall differences are called out for the
 model card rather than hidden by pooled AUC.
 
-#### T35 · Replicate the paper's numbers — 4%
+#### T35 · Replicate the paper's numbers — 4% · ✅ shipped
 Compare against the published School-split and student-split results, under
 the paper's own protocol. Re-test the free-lunch feature (F13) under that
 protocol while there.
 *Done when:* a side-by-side table with every gap explained, or documented as
 unexplained.
+
+`ecri paper-replication --all-targets` reproduces the stated 16-input, `-1`
+missing-sentinel logistic protocol at 5 folds × 10 repeats for both reading
+tasks and split modes. Its side-by-side table documents the unresolved gaps to
+the paper's point estimates; FreeLunch remains within noise under every mode
+(F22).
 
 #### T36 · Model card and ethics statement — 1.5%
 Intended use, population (946 Tier-2 at-risk readers, 44 schools), performance

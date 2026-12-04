@@ -111,6 +111,31 @@ def test_school_without_metadata_exits_cleanly(capsys, monkeypatch, tmp_path):
     assert "nothing to join" in capsys.readouterr().out
 
 
+def test_paper_replication_writes_side_by_side_report(capsys, monkeypatch):
+    import numpy as np
+    import pandas as pd
+
+    from ecri import datagen
+
+    synthetic = datagen.generate_frame(n_rows=440, seed=19)
+    monkeypatch.setattr(
+        loader,
+        "load_analysis",
+        lambda **_: loader.Dataset(frame=synthetic, source="synthetic", path=None),
+    )
+    monkeypatch.setattr(
+        loader,
+        "load_school_meta",
+        lambda: pd.DataFrame({"SchlID": np.arange(1, 45), "FreeLunch": np.linspace(0.1, 0.9, 44)}),
+    )
+    args = ["-q", "paper-replication", "--repeats", "1", "--bootstrap", "20"]
+    assert cli.main(args) == 0
+    assert (paths.REPORTS / "paper_replication.md").is_file()
+    assert (paths.REPORTS / "paper_replication.csv").is_file()
+    assert (paths.REPORTS / "paper_freelunch.csv").is_file()
+    assert "published versus replicated" in capsys.readouterr().out
+
+
 def test_model_train_show_verify_then_rank(tmp_path, capsys):
     import pandas as pd
 

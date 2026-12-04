@@ -710,6 +710,98 @@ def cmd_school(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _paper_table(frame: pd.DataFrame, decimals: int = 4) -> pd.DataFrame:
+    """Format numeric replication output without rounding paper values to 3 dp."""
+    return frame.map(lambda value: f"{value:.{decimals}f}" if isinstance(value, float) else value)
+
+
+def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
+    """Replicate the paper's stated logistic protocol and re-test free lunch."""
+    from . import paper_replication
+
+    dataset = _load(config, allow_synthetic=False)
+    targets = schema.TARGETS if args.all_targets else (config.target,)
+    side_by_side_rows = []
+    freelunch_rows = []
+    prepared_rows = []
+
+    for target in targets:
+        frame, preparation = clean.prepare(
+            dataset.frame, target, max_missing_rate=config.max_missing_rate
+        )
+        frame, added = loader.join_school_meta(frame)
+        if "FreeLunch" not in added and "FreeLunch" not in frame:
+            raise FileNotFoundError(
+                "MetaData.csv is required for the paper-protocol free-lunch re-test"
+            )
+        prepared_rows.append(f"`{target}`: {preparation.summary()}")
+        for strategy in ("school", "student"):
+            result = paper_replication.run(
+                frame,
+                target,
+                strategy=strategy,
+                n_folds=config.split.n_folds,
+                repeats=args.repeats,
+                seed=config.seed,
+                n_boot=args.bootstrap,
+            )
+            side_by_side_rows.append(paper_replication.side_by_side(result))
+            freelunch_rows.append(paper_replication.freelunch_row(result))
+
+    side_by_side = pd.DataFrame(side_by_side_rows)
+    freelunch = pd.DataFrame(freelunch_rows)
+    paths.ensure_dirs()
+    side_path = paths.REPORTS / "paper_replication.csv"
+    freelunch_path = paths.REPORTS / "paper_freelunch.csv"
+    side_by_side.to_csv(side_path, index=False)
+    freelunch.to_csv(freelunch_path, index=False)
+
+    shown_side = _paper_table(side_by_side)
+    shown_freelunch = _paper_table(freelunch)
+    out = paths.REPORTS / "paper_replication.md"
+    out.write_text(
+        "# Paper-protocol replication\n\n"
+        f"Source: **{dataset.source}** data. {config.split.n_folds}-fold CV x "
+        f"{args.repeats} shuffled repeat(s): school folds are group-disjoint and student "
+        "folds are stratified. The model uses the paper's 16 stated inputs and its "
+        '`-1` missing-value sentinel. The paper calls precision-recall area "AUC"; '
+        "this report calls it PR-AUC (average precision) so it is not confused with ROC-AUC.\n\n"
+        "The published comparator is the all-student logistic-regression row of Table 1 "
+        "in [Shangguan et al. (2024)](https://proceedings.neurips.cc/paper_files/"
+        "paper/2024/file/862170d83a17b7c2ef3c5a58e7f1992d-Paper-Datasets_and_"
+        "Benchmarks_Track.pdf).\n\n"
+        "## Published versus replicated logistic regression\n\n"
+        + to_markdown(shown_side)
+        + "\n\n`gap` is replication minus the published point estimate. The paper reports one "
+        "five-fold aggregate, not its fold assignments, random seed, or uncertainty; therefore "
+        "none of these four point gaps can be uniquely explained. The repeated-CV SD quantifies "
+        "only the variability of this implementation's legal fold assignments. It is deliberately "
+        "not presented as a confidence interval around the published result.\n\n"
+        "The remaining implementation differences are documented rather than hidden: this project "
+        "uses the released analysis table's labelled students (see F6), train-only scaling, and "
+        "the paper's described `-1` sentinel. The paper's table does not specify its exact fold "
+        "allocation or complete logistic-regression configuration. Those unresolved details, plus "
+        "the labelled-population discrepancy, are the documented explanation for every numerical "
+        "gap.\n\n"
+        "## School free-lunch re-test\n\n"
+        "FreeLunch is added only to the same 16 paper inputs. Each row is paired on identical "
+        "folds; the PR-AUC interval is a 95% student bootstrap interval.\n\n"
+        + to_markdown(shown_freelunch)
+        + "\n\nThe default feature contract remains unchanged: FreeLunch is a school-level "
+        "context feature, not a default student ranking input.\n\n"
+        "## Data preparation\n\n"
+        + "\n".join(f"- {row}" for row in prepared_rows)
+        + "\n\nMachine-readable tables: "
+        + f"`{paths.rel(side_path)}` and `{paths.rel(freelunch_path)}`.\n"
+    )
+    print("published versus replicated logistic regression:")
+    print(shown_side.to_string(index=False))
+    print("\npaired free-lunch re-test:")
+    print(shown_freelunch.to_string(index=False))
+    print(f"\nwrote {paths.rel(out)}, {paths.rel(side_path)}, and {paths.rel(freelunch_path)}")
+    return 0
+
+
 def _cmd_model(config: Config, args: argparse.Namespace) -> int:
     """Train, inspect or verify a saved model bundle."""
     import json
@@ -964,6 +1056,7 @@ COMMANDS = {
     "fairness": cmd_fairness,
     "calibrate": cmd_calibrate,
     "school": cmd_school,
+    "paper-replication": cmd_paper_replication,
     "raw-features": cmd_raw_features,
     "maskmlp": cmd_maskmlp,
     "gain-regression": cmd_gain_regression,
@@ -1032,6 +1125,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_sch.add_argument("--base", default="logistic")
     p_sch.add_argument("--repeats", type=int, default=5)
     p_sch.add_argument("--bootstrap", type=int, default=2000)
+
+    p_paper = sub.add_parser(
+        "paper-replication", help="replicate the published logistic protocol and re-test free lunch"
+    )
+    p_paper.add_argument("--repeats", type=int, default=10)
+    p_paper.add_argument("--bootstrap", type=int, default=2000)
+    p_paper.add_argument(
+        "--all-targets", action="store_true", help="run both Word Identification and Word Attack"
+    )
 
     p_raw = sub.add_parser("raw-features", help="measure safe t=0 features from ECRIRawData.csv")
     p_raw.add_argument("--base", default="logistic")

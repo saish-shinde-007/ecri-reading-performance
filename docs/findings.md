@@ -635,3 +635,36 @@ message is not neutral: at the default 0.5 cut, the ranker's ability to catch
 at-risk students varies by intervention arm and observed student groups. The
 small SpEd slice (n=71) has especially wide uncertainty. These are routing
 risks for the model card, not evidence that the AUC ranker is universally fair.
+
+## F22 — Paper-protocol replication leaves the published numerical gaps unresolved; FreeLunch still does not clear noise
+
+T35 runs the paper's stated logistic setup rather than the project's broader
+default: its 16 inputs, `-1` missing-value sentinel, 5 folds, and both
+school-disjoint and student splits. The paper calls area under the
+precision-recall curve “AUC”; this finding calls it PR-AUC/AP to avoid confusing
+it with ROC-AUC. Every result below is 10 shuffled repeats of 5-fold CV on the
+946 labelled rows, reported as mean ± SD.
+
+| Task | Split | Paper accuracy | Replicated accuracy | Paper PR-AUC | Replicated PR-AUC |
+|---|---|---:|---:|---:|---:|
+| Word Identification | school | 0.6119 | 0.6206 ± 0.0082 | 0.6121 | 0.6529 ± 0.0073 |
+| Word Identification | student | 0.6207 | 0.6270 ± 0.0054 | 0.6201 | 0.6616 ± 0.0091 |
+| Word Attack | school | 0.5923 | 0.5899 ± 0.0110 | 0.5591 | 0.6532 ± 0.0110 |
+| Word Attack | student | 0.6281 | 0.6073 ± 0.0051 | 0.5666 | 0.6712 ± 0.0084 |
+
+The accuracy gaps range from −0.0208 to +0.0087; PR-AUC is higher here by
++0.0408 to +0.1046. These are **not** claims that this implementation improves
+on the paper. Table 1 supplies one five-fold aggregate but no fold assignments,
+random seed, uncertainty, or complete logistic configuration. The released
+analysis table also yields 946 labelled students after the project’s documented
+filtering (F3/F6). Those unresolved protocol and population differences mean
+each numerical gap is documented as unexplained rather than attributed to a
+model change.
+
+Adding school free-lunch rate to exactly those 16 inputs remains within noise
+in all four task/split combinations. Its paired PR-AUC differences were +0.0140
+[−0.0023, +0.0310] (Word ID school), +0.0120 [−0.0028, +0.0271] (Word ID
+student), +0.0093 [−0.0043, +0.0227] (Word Attack school), and +0.0097
+[−0.0045, +0.0226] (Word Attack student). FreeLunch stays out of the default
+ranking feature set. `ecri paper-replication --all-targets` writes the
+side-by-side and machine-readable tables.

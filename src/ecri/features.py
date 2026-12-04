@@ -22,9 +22,13 @@ class PreprocessorConfig:
     strategies on identical folds instead of eyeballing two pipelines.
     """
 
-    # "median" | "mean" | "iterative" | "none". "none" passes NaN through for
-    # estimators that handle it natively (HistGradientBoosting).
+    # "median" | "mean" | "constant" | "iterative" | "none". "none" passes NaN
+    # through for estimators that handle it natively (HistGradientBoosting).
     numeric_impute: str = "median"
+    # Used with ``numeric_impute="constant"``. The paper protocol represents a
+    # missing measurement with -1 (T35); ordinary project models keep the
+    # train-only median default above.
+    fill_value: float | None = None
     # Keep "was this measured" as its own column. F5: the masks are block
     # structured, so missingness is informative.
     add_indicator: bool = True
@@ -33,7 +37,7 @@ class PreprocessorConfig:
     categorical: str = "onehot"
 
     def __post_init__(self) -> None:
-        if self.numeric_impute not in {"median", "mean", "iterative", "none"}:
+        if self.numeric_impute not in {"median", "mean", "constant", "iterative", "none"}:
             raise ValueError(f"unknown numeric_impute {self.numeric_impute!r}")
         if self.categorical not in {"onehot", "ordinal"}:
             raise ValueError(f"unknown categorical {self.categorical!r}")
@@ -42,6 +46,8 @@ class PreprocessorConfig:
                 "numeric_impute='none' needs categorical='ordinal'; a one-hot "
                 "encoder cannot pass NaN through"
             )
+        if self.numeric_impute == "constant" and self.fill_value is None:
+            raise ValueError("numeric_impute='constant' needs fill_value")
 
 
 NATIVE_NAN = PreprocessorConfig(
@@ -56,6 +62,8 @@ def _imputer(config: PreprocessorConfig):
         from sklearn.impute import IterativeImputer
 
         return IterativeImputer(random_state=0, max_iter=10)
+    if config.numeric_impute == "constant":
+        return SimpleImputer(strategy="constant", fill_value=config.fill_value)
     return SimpleImputer(strategy=config.numeric_impute)
 
 

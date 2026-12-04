@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics import roc_auc_score
+from sklearn.metrics import accuracy_score, average_precision_score, roc_auc_score
 
 from . import schema, split
 from .metrics import ClassificationMetrics, evaluate, leakage_warning
@@ -243,6 +243,7 @@ class Comparison:
     delta: float
     ci_low: float
     ci_high: float
+    metric: str = "roc_auc"
 
     @property
     def decisive(self) -> bool:
@@ -251,16 +252,27 @@ class Comparison:
 
     def summary(self) -> str:
         verdict = "clears noise" if self.decisive else "within noise"
+        metric = {
+            "roc_auc": "AUC",
+            "average_precision": "AP",
+            "accuracy": "accuracy",
+        }.get(self.metric, self.metric)
         return (
-            f"{self.better} − {self.worse}: ΔAUC {self.delta:+.3f} "
+            f"{self.better} − {self.worse}: Δ{metric} {self.delta:+.3f} "
             f"[{self.ci_low:+.3f}, {self.ci_high:+.3f}] — {verdict}"
         )
 
 
 def paired_bootstrap(
-    a: CVResult, b: CVResult, *, n_boot: int = 2000, seed: int = 0, alpha: float = 0.05
+    a: CVResult,
+    b: CVResult,
+    *,
+    metric: str = "roc_auc",
+    n_boot: int = 2000,
+    seed: int = 0,
+    alpha: float = 0.05,
 ) -> Comparison:
-    """Bootstrap the AUC difference over students, holding the folds fixed.
+    """Bootstrap a paired metric difference over students, holding folds fixed.
 
     Resampling students rather than repeats is what makes the interval about
     the data rather than about the fold draw; both models score the same
@@ -268,9 +280,17 @@ def paired_bootstrap(
     """
     if not np.array_equal(a.y_true, b.y_true):
         raise ValueError("models were scored on different rows")
+    scorers = {
+        "roc_auc": roc_auc_score,
+        "average_precision": average_precision_score,
+        "accuracy": lambda y, scores: accuracy_score(y, np.asarray(scores) >= 0.5),
+    }
+    if metric not in scorers:
+        raise ValueError(f"unknown paired metric {metric!r}; choose from {sorted(scorers)}")
+    score_metric = scorers[metric]
     y = a.y_true
     sa, sb = a.mean_scores, b.mean_scores
-    observed = float(roc_auc_score(y, sa) - roc_auc_score(y, sb))
+    observed = float(score_metric(y, sa) - score_metric(y, sb))
 
     rng = np.random.default_rng(seed)
     n = len(y)
@@ -278,16 +298,17 @@ def paired_bootstrap(
     drawn = 0
     while drawn < n_boot:
         idx = rng.integers(0, n, n)
-        if len(np.unique(y[idx])) < 2:  # a resample with one class has no AUC
+        if metric != "accuracy" and len(np.unique(y[idx])) < 2:
+            # A one-class resample has no rank metric.
             continue
-        deltas[drawn] = roc_auc_score(y[idx], sa[idx]) - roc_auc_score(y[idx], sb[idx])
+        deltas[drawn] = score_metric(y[idx], sa[idx]) - score_metric(y[idx], sb[idx])
         drawn += 1
 
     low, high = np.quantile(deltas, [alpha / 2, 1 - alpha / 2])
     better, worse = (a.name, b.name) if observed >= 0 else (b.name, a.name)
     if observed < 0:
         observed, low, high = -observed, -high, -low
-    return Comparison(better, worse, observed, float(low), float(high))
+    return Comparison(better, worse, observed, float(low), float(high), metric)
 
 
 # Feature-set variants compared in T25.
