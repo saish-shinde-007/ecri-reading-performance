@@ -1,4 +1,4 @@
-.PHONY: install data synth check eda baseline cv raw-features maskmlp gain-regression impute importance explain fairness calibrate school paper-replication model model-card rank-demo test lint verify reproduce readme release-check all clean
+.PHONY: install data synth check eda baseline cv raw-features maskmlp gain-regression impute importance explain fairness calibrate school paper-replication model model-card app rank-demo test lint verify reproduce readme release-check all clean
 
 PY := .venv/bin/python
 
@@ -67,6 +67,10 @@ model-card: fairness
 	$(PY) -m ecri.cli model verify
 	$(PY) -m ecri.cli model-card
 
+# T37: install with `uv sync --locked --extra app --extra dev`, then serve the queue.
+app:
+	.venv/bin/streamlit run app/app.py
+
 rank-demo: model
 	$(PY) -m ecri.cli synth --features-only --rows 300
 	$(PY) -m ecri.cli rank data/interim/synthetic_rank_input.csv --budget 20
@@ -75,8 +79,8 @@ test:
 	$(PY) -m pytest --cov --cov-report=term-missing --cov-fail-under=90
 
 lint:
-	.venv/bin/ruff check src tests tools
-	.venv/bin/ruff format --check src tests tools
+	.venv/bin/ruff check src tests app tools
+	.venv/bin/ruff format --check src tests app tools
 
 verify:
 	$(PY) tools/verify_target_rule.py

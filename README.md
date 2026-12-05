@@ -91,6 +91,19 @@ make rank-demo   # rank a batch of students with it, most at risk first
 make reproduce   # re-derive every headline number; fails if any moves
 ```
 
+### Support-queue app
+
+```bash
+uv sync --locked --extra dev --extra app
+make model       # writes models/logistic-RMwidRS_target/
+make app         # opens the Streamlit support queue
+```
+
+Upload baseline student records and choose how many readers can receive support.
+The app returns a calibrated-probability **review queue**, not an automatic
+flag, keeps scope and missing-data notes visible, explains local model drivers,
+and links to the [model card](docs/model_card.md).
+
 To use the model from code — loading it, ranking students, reading its
 metadata — see **[docs/inference.md](docs/inference.md)**, the contract the app
 and the model card are built on.

@@ -163,16 +163,16 @@ if upload:
 
 The checklist from #10, against this contract:
 
-- [ ] Load once and cache (`st.cache_resource`).
-- [ ] Budget slider → `rank(..., budget=k)`.
-- [ ] Show `p_adequate_growth`, `risk_percentile`, `missing_fields` **and
+- [x] Load once and cache (`st.cache_resource`).
+- [x] Budget slider → `rank(..., budget=k)`.
+- [x] Show `p_adequate_growth`, `risk_percentile`, `missing_fields` **and
       `notes`** for every student.
-- [ ] Banner when `metadata["data"]["source"] != "real"`.
-- [ ] Never show a bare yes/no. If a threshold appears at all, show
+- [x] Banner when `metadata["data"]["source"] != "real"`.
+- [x] Never show a bare yes/no. If a threshold appears at all, show
       `operating_points.recommended_cost_ratio` beside it.
-- [ ] Link to [`docs/model_card.md`](model_card.md) from the app's visible
+- [x] Link to [`docs/model_card.md`](model_card.md) from the app's visible
       limits/help area; do not hide it behind an upload or result state.
-- [ ] For a quick input file: `ecri synth --features-only` writes one, drawn
+- [x] For a quick input file: `ecri synth --features-only` writes one, drawn
       from in-scope students (a baseline Woodcock score) so the queue looks the
       way it should in real use.
 

@@ -240,7 +240,7 @@ saved `model.json` and T34's machine-readable slice table. `make model-card`
 trains a 10-repeat sidecar and regenerates both sources. The future app's
 visible model-card link remains specified in [docs/inference.md](docs/inference.md).
 
-#### T37 · Streamlit app — 5%
+#### T37 · Streamlit app — 5% · ✅ shipped
 The proposal's "Early Reading Risk Predictor", built on T28. **Frame it as a
 ranked queue under a support budget** — "you can help N more children this
 term; here they are, in order" — not a yes/no screen (F11). Show the
@@ -248,6 +248,11 @@ calibrated probability, the top drivers, the uncertainty, and the model-card
 limits on screen.
 *Done when:* runs from the `app` extra; loads a T27 artefact; has a budget
 slider; never displays a bare flag without the cost ratio behind it.
+
+`app/app.py` runs through `make app` after installing the `app` extra. It uses
+`rank(records, budget)` directly, preserves all scope and input notes, shows
+per-reader logistic contributions as non-causal context, and links visibly to
+the model card.
 
 #### T38 · Final report — 2%
 Generated from the committed artefacts so it cannot drift from the code.

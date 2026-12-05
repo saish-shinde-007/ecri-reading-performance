@@ -37,15 +37,19 @@ jobs:
         # without re-locking, so the CI environment can never drift silently.
         run: |
           echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
-          if [ "${{ matrix.python-version }}" = "3.12" ]; then uv sync --locked --extra dev --extra boost; else uv sync --locked --extra dev; fi
+          if [ "${{ matrix.python-version }}" = "3.12" ]; then uv sync --locked --extra dev --extra boost --extra app; else uv sync --locked --extra dev; fi
 
       - name: Confirm the interpreter matches the matrix
         run: python -c "import sys; assert sys.version.startswith('${{ matrix.python-version }}'), sys.version; print(sys.version)"
 
       - name: Lint
         run: |
-          ruff check src tests tools
-          ruff format --check src tests tools
+          ruff check src tests app tools
+          ruff format --check src tests app tools
+
+      - name: Confirm optional app entry point
+        if: matrix.python-version == '3.12'
+        run: streamlit --version
 
       - name: Test
         # The real CSVs are never committed (CC BY-NC-SA, see docs/data.md), so
