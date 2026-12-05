@@ -1,15 +1,14 @@
 # Plan
 
-39 tickets. **70% shipped**: phase 1, phase 2a, and all of our phase-2b
-tickets (T27, T28, T39). What remains is Sarvesh's 30% (T29–T38, issues
-#2–#11). The final 40% was split 30% Sarvesh / 10% us, weighted by effort
-rather than ticket count.
+39 tickets. **100% shipped**: phase 1, phase 2a, and every phase-2b ticket.
+The final 40% was split 30% Sarvesh / 10% us, weighted by effort rather than
+ticket count.
 
 | Slice | Tickets | Share | Status |
 |---|---|---|---|
 | Phase 1 — foundation | T01–T18 | 40% | ✅ shipped |
 | Phase 2a — evaluation and models | T19–T26 | 20% | ✅ shipped (PR) |
-| Phase 2b — **Sarvesh** | T29–T38 (issues #2–#11) | 30% | open, unblocked |
+| Phase 2b — **Sarvesh** | T29–T38 (issues #2–#11) | 30% | ✅ shipped |
 | Phase 2b — **us** | T27, T28, T39 | 10% | ✅ shipped (tag `v0.9.0`) |
 
 Each ticket is one commit (or one small PR) with a definition of done, so
@@ -81,10 +80,10 @@ readers, it does not screen a whole school).
 
 ---
 
-## Phase 2b — open (40%)
+## Phase 2b — shipped (40%)
 
-Ordered by dependency. **T27 and T28 are done**, so nothing in Sarvesh's list
-is blocked on us any more. The contract they expose is
+Ordered by dependency. The complete path from persistence to the final report
+is now shipped. The deployed ranking contract is in
 [docs/inference.md](docs/inference.md).
 
 ```
@@ -117,9 +116,9 @@ k students in score order.
 
 #### T39 · Reproducibility pass and release — 4% · ✅ shipped
 
-Shipped as `v0.9.0`. The `v1.0.0` tag waits for T38, because a release
-certifies the numbers the final report quotes; cutting it is now
-`make release-check` plus a tag ([RELEASING.md](RELEASING.md)).
+Shipped as `v0.9.0`. T38 now supplies the final reproducible report, so a
+`v1.0.0` release can be cut with `make release-check` plus a tag
+([RELEASING.md](RELEASING.md)).
 
 Lockfile, seed audit, `make all` from a clean clone on both the laptop and the
 M4, documented runtimes, tagged `v1.0`.
@@ -254,10 +253,15 @@ slider; never displays a bare flag without the cost ratio behind it.
 per-reader logistic contributions as non-causal context, and links visibly to
 the model card.
 
-#### T38 · Final report — 2%
+#### T38 · Final report — 2% · ✅ shipped
 Generated from the committed artefacts so it cannot drift from the code.
 *Done when:* `make report` writes it, and every number traces to a reproducible
 run.
+
+`make report` first runs the reproduction gate, then renders
+[docs/final_report.md](docs/final_report.md) exclusively from
+`results/expected.json`. The final report is tested byte-for-byte against that
+record, so changing a displayed metric requires a deliberate re-record.
 
 ---
 

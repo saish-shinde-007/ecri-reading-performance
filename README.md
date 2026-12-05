@@ -171,22 +171,21 @@ label lookup. The guard rejects them.
 
 ## Project status
 
-**70% shipped — every ticket of ours is done** (tag `v0.9.0`). Phase 1
-(foundation, 40%), phase 2a (evaluation and models, 20%), and our phase-2b
-tickets (10%): model persistence (T27), the ranking contract (T28), and the
-reproducibility gate (T39).
+**100% shipped — all 39 tickets are complete.** Phase 1 (foundation), phase
+2a (evaluation and models), and phase 2b are finished: from the persisted,
+calibrated ranking model and Streamlit support queue through fairness analysis,
+the generated [model card](docs/model_card.md), and the generated
+[final report](docs/final_report.md).
 
 Everything here is reproducible from a fresh clone: dependencies are locked,
 the data is pinned to a commit and verified by sha256, every seed is audited
-by tests, and `make reproduce` re-derives the headline numbers and fails if
-any moves. CI runs that gate on Linux, in addition to the Mac laptop and the
-compute box it was checked on. Details in
+by tests, and `make report` re-derives the headline record before writing the
+final report. CI runs the reproduction gate on Linux; the project was also
+checked on the Mac laptop and compute box. Details in
 **[docs/reproducibility.md](docs/reproducibility.md)**.
 
-**Remaining 30%** is Sarvesh's
-([issues #2–#11](https://github.com/saish-shinde-007/ecri-reading-performance/issues?q=is%3Aissue%20label%3A%22owner%3A%20sarvesh%22)),
-unblocked since T27/T28. `v1.0.0` follows his final report
-([RELEASING.md](RELEASING.md)).
+The repository is ready for the `v1.0.0` release process: run
+`make release-check`, then follow [RELEASING.md](RELEASING.md).
 
 ## Data and licence
 
