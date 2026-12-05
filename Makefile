@@ -1,4 +1,4 @@
-.PHONY: install data synth check eda baseline cv raw-features maskmlp gain-regression impute importance explain fairness calibrate school paper-replication model model-card app rank-demo test lint verify reproduce readme release-check all clean
+.PHONY: install data synth check eda baseline cv raw-features maskmlp gain-regression impute importance explain fairness calibrate school paper-replication model model-card app rank-demo test lint verify reproduce readme report release-check all clean
 
 PY := .venv/bin/python
 
@@ -93,11 +93,17 @@ reproduce:
 readme:
 	$(PY) -m ecri.cli readme
 
+# T38: reproduce the committed measurements before rendering the final write-up.
+report:
+	$(PY) -m ecri.cli reproduce
+	$(PY) -m ecri.cli report
+
 # Everything that must pass before a release tag — see RELEASING.md.
 release-check: lint test
 	$(PY) tools/fetch_data.py --check
 	$(PY) tools/verify_target_rule.py
 	$(PY) -m ecri.cli readme --check
+	$(PY) -m ecri.cli report --check
 	$(PY) -m ecri.cli reproduce
 
 # Every report in reports/, plus the saved model, regenerated from scratch.

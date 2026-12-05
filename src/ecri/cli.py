@@ -1030,6 +1030,27 @@ def _cmd_readme(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_report(config: Config, args: argparse.Namespace) -> int:
+    """Generate (or check) the final report from the committed result record."""
+    from . import final_report, reproduce
+
+    record = reproduce.load_expected()
+    rendered = final_report.render(record)
+    path = final_report.FINAL_REPORT_PATH
+    if args.check:
+        if not path.is_file() or path.read_text() != rendered:
+            print(
+                "final report is out of date with results/expected.json — run `ecri report`",
+                file=sys.stderr,
+            )
+            return 1
+        print("final report matches results/expected.json")
+        return 0
+    final_report.write(record, path)
+    print(f"wrote {paths.rel(path)} from results/expected.json")
+    return 0
+
+
 def _user_facing(command):
     """Report input and integrity problems as one line on stderr, exit 2.
 
@@ -1061,6 +1082,7 @@ cmd_model_card = _user_facing(_cmd_model_card)
 cmd_rank = _user_facing(_cmd_rank)
 cmd_reproduce = _user_facing(_cmd_reproduce)
 cmd_readme = _user_facing(_cmd_readme)
+cmd_report = _user_facing(_cmd_report)
 
 
 COMMANDS = {
@@ -1084,6 +1106,7 @@ COMMANDS = {
     "rank": cmd_rank,
     "reproduce": cmd_reproduce,
     "readme": cmd_readme,
+    "report": cmd_report,
 }
 
 
@@ -1217,6 +1240,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_md = sub.add_parser("readme", help="regenerate the README results table from the record")
     p_md.add_argument("--check", action="store_true", help="exit 1 if the README is out of date")
+    p_report = sub.add_parser("report", help="generate the final report from the result record")
+    p_report.add_argument(
+        "--check", action="store_true", help="exit 1 if the final report is out of date"
+    )
     return parser
 
 
