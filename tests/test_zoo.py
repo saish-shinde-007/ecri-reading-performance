@@ -62,8 +62,20 @@ def test_unknown_model_rejected(split_data):
 
 def test_unavailable_model_refuses_to_build(split_data):
     spec = zoo.ModelSpec("phantom", "x", "tree", lambda seed: None, requires="no_such_pkg_xyz")
-    with pytest.raises(ImportError, match="optional package"):
+    with pytest.raises(ImportError, match="optional package 'no_such_pkg_xyz': not installed$"):
         zoo.build_from_spec(spec, split_data.X_train)
+
+
+def test_an_installed_package_that_cannot_load_is_unavailable(tmp_path, monkeypatch, split_data):
+    # The macOS XGBoost wheel without libomp: found by find_spec, fails on import.
+    (tmp_path / "ecri_broken_wheel.py").write_text("raise OSError('Library not loaded: libomp')")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert zoo.load_problem("ecri_broken_wheel") == "installed but cannot load (OSError)"
+    spec = zoo.ModelSpec("broken", "x", "tree", lambda seed: None, requires="ecri_broken_wheel")
+    assert not spec.available
+    with pytest.raises(ImportError, match="cannot load .*brew install libomp"):
+        zoo.build_from_spec(spec, split_data.X_train)
+    assert zoo.load_problem("numpy") is None
 
 
 def test_variant_changes_only_the_preprocessor():

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import importlib
 import importlib.util
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -35,7 +37,31 @@ class ModelSpec:
 
     @property
     def available(self) -> bool:
-        return self.requires is None or importlib.util.find_spec(self.requires) is not None
+        return self.requires is None or load_problem(self.requires) is None
+
+
+OPENMP_HINT = "On macOS, XGBoost and LightGBM also need the OpenMP runtime: brew install libomp"
+
+
+@functools.cache
+def load_problem(module: str) -> str | None:
+    """Why an optional module cannot be used, or None when it imports.
+    Installed is not enough: the macOS XGBoost and LightGBM wheels fail at
+    import without libomp, so the module is imported, not just found."""
+    if importlib.util.find_spec(module) is None:
+        return "not installed"
+    try:
+        importlib.import_module(module)
+    except Exception as exc:  # XGBoostError, OSError: installed but broken
+        return f"installed but cannot load ({type(exc).__name__})"
+    return None
+
+
+def unavailable_note(names: list[str]) -> str:
+    """One line naming each skipped model and why, for the CLI."""
+    reasons = [f"{n} ({load_problem(r)})" for n in names if (r := BY_NAME[n].requires)]
+    hint = f". {OPENMP_HINT}" if any("cannot" in r for r in reasons) else ""
+    return "  skipping: " + "; ".join(reasons) + hint
 
 
 def _xgboost(seed: int):
@@ -213,7 +239,7 @@ BASELINE_NAMES: tuple[str, ...] = tuple(s.name for s in SPECS if s.family == "ba
 
 
 def available_models() -> dict[str, ModelSpec]:
-    """Specs whose optional dependency is installed."""
+    """Specs whose optional dependency is installed and imports."""
     return {name: spec for name, spec in BY_NAME.items() if spec.available}
 
 
@@ -228,8 +254,10 @@ def columns_for(spec: ModelSpec, X: pd.DataFrame) -> list[str]:
 
 def build_from_spec(spec: ModelSpec, X: pd.DataFrame, *, seed: int = 20260101) -> Pipeline:
     """Preprocessor + estimator, so every fit sees train-only statistics."""
-    if not spec.available:
-        raise ImportError(f"{spec.name} needs the optional package {spec.requires!r}")
+    problem = spec.requires and load_problem(spec.requires)
+    if problem:
+        hint = f". {OPENMP_HINT}" if "cannot" in problem else ""
+        raise ImportError(f"{spec.name} needs optional package {spec.requires!r}: {problem}{hint}")
     columns = columns_for(spec, X)
     return Pipeline(
         [

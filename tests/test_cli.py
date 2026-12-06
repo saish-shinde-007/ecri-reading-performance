@@ -1,6 +1,7 @@
 import pytest
 
 from ecri import cli, evaluate, loader, paths
+from ecri.models import zoo
 
 
 @pytest.fixture(autouse=True)
@@ -65,6 +66,16 @@ def test_cv_compares_models_and_writes_a_report(capsys):
     out = capsys.readouterr().out
     assert "paired against `logistic`" in out
     assert (paths.REPORTS / "model_comparison.md").is_file()
+
+
+def test_default_model_list_names_each_skipped_model_and_why(capsys, monkeypatch):
+    problems = {"xgboost": "installed but cannot load (XGBoostError)"}
+    monkeypatch.setattr(zoo, "load_problem", problems.get)
+    names = cli._model_names(None)
+    assert "xgboost" not in names and "lightgbm" in names
+    out = capsys.readouterr().out
+    assert "skipping: xgboost (installed but cannot load (XGBoostError)). On macOS" in out
+    assert out.count("brew install libomp") == 1
 
 
 def test_cv_rejects_unknown_models():

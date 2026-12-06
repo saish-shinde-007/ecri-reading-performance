@@ -38,6 +38,7 @@ from . import (
     sources,
     split,
 )
+from .models import zoo
 
 EXPECTED_PATH = paths.ROOT / "results" / "expected.json"
 README_PATH = paths.ROOT / "README.md"
@@ -329,16 +330,15 @@ def _explanations(frame: pd.DataFrame, config: dict[str, Any]) -> dict[str, Any]
 
 
 def _missing_extras() -> list[str]:
-    import importlib.util
-
-    return sorted(
-        {f"{extra} ({module})" for module, extra in REQUIRED_EXTRAS.items()}
-        - {
-            f"{extra} ({module})"
-            for module, extra in REQUIRED_EXTRAS.items()
-            if importlib.util.find_spec(module) is not None
-        }
-    )
+    """Extras the record needs that will not import here; says why if installed."""
+    missing = []
+    for module, extra in REQUIRED_EXTRAS.items():
+        problem = zoo.load_problem(module)
+        if problem == "not installed":
+            missing.append(f"{extra} ({module})")
+        elif problem:
+            missing.append(f"{extra} ({module}: {problem})")
+    return sorted(missing)
 
 
 def run(
@@ -358,8 +358,9 @@ def run(
         )
     missing = _missing_extras()
     if missing:
+        hint = f" {zoo.OPENMP_HINT}." if any("cannot" in m for m in missing) else ""
         raise ReproductionError(
-            f"the canonical record needs the optional extras {missing}. Run `make install`."
+            f"the canonical record needs the optional extras {missing}. Run `make install`.{hint}"
         )
     analysis = pd.read_csv(paths.ANALYSIS_CSV)
     longitudinal = pd.read_csv(paths.LONGITUDINAL_CSV)

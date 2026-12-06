@@ -322,16 +322,16 @@ def cmd_gain_regression(config: Config, args: argparse.Namespace) -> int:
 def _model_names(requested: str | None) -> list[str]:
     available = zoo.available_models()
     if not requested:
-        names = list(available)
+        names = list(zoo.BY_NAME)
     else:
         names = [n.strip() for n in requested.split(",") if n.strip()]
         unknown = [n for n in names if n not in zoo.BY_NAME]
         if unknown:
             raise SystemExit(f"unknown model(s): {unknown}; known: {sorted(zoo.BY_NAME)}")
-        skipped = [n for n in names if n not in available]
-        if skipped:
-            print(f"  skipping (optional package absent): {', '.join(skipped)}")
-        names = [n for n in names if n in available]
+    skipped = [n for n in names if n not in available]
+    if skipped:
+        print(zoo.unavailable_note(skipped))
+    names = [n for n in names if n in available]
     if not names:
         raise SystemExit("no models available to run")
     return names
@@ -733,7 +733,7 @@ def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
     )
     skipped = sorted(set(paper_replication.PAPER_MODELS) - set(models))
     if skipped:
-        print(f"  skipping (optional package absent): {', '.join(skipped)}")
+        print(zoo.unavailable_note(skipped))
     side_by_side_rows = []
     freelunch_rows = []
     prepared_rows = []

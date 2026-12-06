@@ -3,6 +3,7 @@ import copy
 import pytest
 
 from ecri import reproduce
+from ecri.models import zoo
 
 
 @pytest.fixture(scope="module")
@@ -137,13 +138,27 @@ def test_paper_accuracy_is_a_thresholded_count(record):
 
 
 def test_the_gate_names_missing_extras(monkeypatch):
-    import importlib.util
-
-    real = importlib.util.find_spec
-    monkeypatch.setattr(
-        importlib.util, "find_spec", lambda name: None if name == "shap" else real(name)
-    )
+    # Faked, so the answer does not depend on which extras this interpreter
+    # has (the 3.11/3.13 CI legs install dev only).
+    problems = {"shap": "not installed"}
+    monkeypatch.setattr(zoo, "load_problem", problems.get)
     assert reproduce._missing_extras() == ["explain (shap)"]
+    problems["xgboost"] = "installed but cannot load (XGBoostError)"
+    assert reproduce._missing_extras() == [
+        "boost (xgboost: installed but cannot load (XGBoostError))",
+        "explain (shap)",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("problem", "hinted"), [("not installed", False), ("installed but cannot load (OSError)", True)]
+)
+def test_the_gate_refuses_without_its_extras(monkeypatch, problem, hinted):
+    monkeypatch.setattr(reproduce.sources, "status", lambda _: {"ECRIDataSet.csv": "ok"})
+    monkeypatch.setattr(zoo, "load_problem", {"lightgbm": problem}.get)
+    with pytest.raises(reproduce.ReproductionError, match="boost") as refused:
+        reproduce.run()
+    assert ("brew install libomp" in str(refused.value)) is hinted
 
 
 def test_a_changed_configuration_is_refused(record):
