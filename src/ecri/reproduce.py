@@ -47,12 +47,12 @@ FORMAT = 2
 TOLERANCE = 5e-4
 
 # Counts of students crossing a fixed cut, rather than continuous scores. They
-# are bit-exact on the recording CPU architecture, but on another one a tree
-# ensemble can resolve a near-tied split differently, move a score by a tree's
-# worth (1/500), and flip a student sitting near the cut: on x86-64 the forest's
+# are bit-exact on the recording platform, but on another one a tree ensemble
+# can resolve a near-tied split differently, move a score by a tree's worth
+# (1/500), and flip a student sitting near the cut: on x86-64 the forest's
 # at-risk recall moved by three such flips (6.7e-4) while every continuous
-# number held. They are gated on the recording architecture and reported
-# elsewhere; every conclusion the project draws rests on the continuous ones.
+# number held. They are gated on the recording platform (OS and CPU) and
+# reported elsewhere; every conclusion rests on the continuous numbers.
 THRESHOLDED = frozenset(
     {
         "recall_at_risk",
@@ -64,6 +64,13 @@ THRESHOLDED = frozenset(
         "accuracy_at_cut",
     }
 )
+
+# Models whose fits differ across platforms. XGBoost's row and column
+# subsampling does not give the same model on every platform: on Linux x86-64
+# its AUC moved by 6e-4 and its paper-protocol average precision by up to
+# 2.1e-3, while LightGBM (which samples with its own generator) and every
+# other model held. Its numbers are gated on the recording platform only.
+PLATFORM_DEPENDENT_MODELS = frozenset({"xgboost"})
 
 CANONICAL: dict[str, Any] = {
     "target": "RMwidRS_target",
@@ -444,6 +451,7 @@ def derive(
         "environment": {
             "python": platform.python_version(),
             "machine": platform.machine(),
+            "system": platform.system(),
             "sklearn": sklearn.__version__,
             "numpy": np.__version__,
             "pandas": pd.__version__,
@@ -486,7 +494,7 @@ class Check:
     actual: Any
     # Agrees within tolerance (or exactly, for non-floats).
     within: bool
-    # False for a thresholded count on a different CPU architecture: a miss is
+    # False for a platform-dependent number on another platform: a miss is
     # reported, and does not fail the run.
     gated: bool = True
 
@@ -507,12 +515,12 @@ def compare(
     expected: dict[str, Any],
     *,
     tolerance: float = TOLERANCE,
-    strict_counts: bool = True,
+    strict: bool = True,
 ) -> tuple[list[Check], list[str]]:
     """(checks, unrecorded keys). Floats within `tolerance`; everything else exact.
 
-    With strict_counts False, a THRESHOLDED key that disagrees is reported
-    (gated=False) instead of failing.
+    With strict False (another platform), a platform-dependent number that
+    disagrees is reported (gated=False) instead of failing.
     """
     if actual.get("config") != expected.get("config"):
         raise ReproductionError(
@@ -533,16 +541,26 @@ def compare(
             ok = abs(float(found) - float(value)) <= tolerance
         else:
             ok = value == found
-        gated = strict_counts or key.rsplit(".", 1)[-1] not in THRESHOLDED
+        gated = strict or not platform_dependent(key, value)
         checks.append(Check(key, value, found, ok, gated))
     unrecorded = sorted(set(got) - set(want))
     return checks, unrecorded
 
 
-def same_architecture(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
-    return actual.get("environment", {}).get("machine") == expected.get("environment", {}).get(
-        "machine"
-    )
+def platform_dependent(key: str, value: Any) -> bool:
+    """A number gated only on the recording platform: a thresholded count, or
+    anything from a platform-dependent model. Verdicts and lists are never."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return False
+    parts = key.split(".")
+    return parts[-1] in THRESHOLDED or not PLATFORM_DEPENDENT_MODELS.isdisjoint(parts)
+
+
+def same_platform(actual: dict[str, Any], expected: dict[str, Any]) -> bool:
+    """Same CPU architecture and, when the record names one, the same OS."""
+    now, then = actual.get("environment", {}), expected.get("environment", {})
+    keys = ("machine", "system") if "system" in then else ("machine",)
+    return all(now.get(k) == then.get(k) for k in keys)
 
 
 def load_expected(path: Path = EXPECTED_PATH) -> dict[str, Any]:

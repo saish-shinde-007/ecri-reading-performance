@@ -119,10 +119,10 @@ def test_lists_in_the_record_compare_exactly(record):
     assert [c.key for c in failed] == ["explanations.shap_top"]
 
 
-def test_exact_label_rule_accuracy_stays_gated_across_architectures(record):
+def test_exact_label_rule_accuracy_stays_gated_across_platforms(record):
     actual = copy.deepcopy(record)
     actual["label_rule"]["RMwidRS_target"]["accuracy"] = 0.99
-    failed = [c for c in reproduce.compare(actual, record, strict_counts=False)[0] if not c.ok]
+    failed = [c for c in reproduce.compare(actual, record, strict=False)[0] if not c.ok]
     assert [c.key for c in failed] == ["label_rule.RMwidRS_target.accuracy"]
 
 
@@ -130,7 +130,7 @@ def test_paper_accuracy_is_a_thresholded_count(record):
     actual = copy.deepcopy(record)
     cell = actual["paper_replication"]["RMwidRS_target"]["school"]["xgboost"]
     cell["accuracy_mean"] += 1e-3
-    elsewhere, _ = reproduce.compare(actual, record, strict_counts=False)
+    elsewhere, _ = reproduce.compare(actual, record, strict=False)
     assert all(c.ok for c in elsewhere)
     here, _ = reproduce.compare(actual, record)
     key = "paper_replication.RMwidRS_target.school.xgboost.accuracy_mean"
@@ -199,39 +199,63 @@ def test_render_readme_needs_its_markers(record):
         reproduce.render_readme("no markers here", record)
 
 
-def test_a_thresholded_count_is_gated_on_the_recording_architecture(record):
+def test_a_thresholded_count_is_gated_on_the_recording_platform(record):
     actual = copy.deepcopy(record)
     actual["model_comparison"]["models"]["random_forest"]["recall_at_risk"] += 6.7e-4
     failed = [c for c in reproduce.compare(actual, record)[0] if not c.ok]
     assert [c.key for c in failed] == ["model_comparison.models.random_forest.recall_at_risk"]
 
 
-def test_a_thresholded_count_is_reported_not_failed_across_architectures(record):
+def test_a_thresholded_count_is_reported_not_failed_across_platforms(record):
     """CI on x86-64: three students near the cut flipped (6.7e-4); nothing else moved."""
     actual = copy.deepcopy(record)
     actual["model_comparison"]["models"]["random_forest"]["recall_at_risk"] += 6.7e-4
-    checks, _ = reproduce.compare(actual, record, strict_counts=False)
+    checks, _ = reproduce.compare(actual, record, strict=False)
     assert all(c.ok for c in checks)
     reported = [c for c in checks if not c.gated and c.actual != c.expected]
     assert [c.key for c in reported] == ["model_comparison.models.random_forest.recall_at_risk"]
     assert reported[0].line().strip().startswith("info")
 
 
-def test_continuous_numbers_stay_gated_across_architectures(record):
+def test_continuous_numbers_stay_gated_across_platforms(record):
     actual = copy.deepcopy(record)
     actual["model_comparison"]["models"]["random_forest"]["auc_mean"] += 6e-4
-    failed = [c for c in reproduce.compare(actual, record, strict_counts=False)[0] if not c.ok]
+    failed = [c for c in reproduce.compare(actual, record, strict=False)[0] if not c.ok]
     assert [c.key for c in failed] == ["model_comparison.models.random_forest.auc_mean"]
 
 
-def test_architecture_is_read_from_the_environment(record):
-    same = copy.deepcopy(record)
-    assert reproduce.same_architecture(same, record)
-    other = copy.deepcopy(record)
-    other["environment"]["machine"] = (
-        "x86_64" if record["environment"]["machine"] != "x86_64" else "arm64"
-    )
-    assert not reproduce.same_architecture(other, record)
+def test_xgboost_numbers_are_platform_dependent_but_its_verdict_is_not(record):
+    """CI on Linux x86-64: XGBoost's AUC moved by 6e-4; its verdict held."""
+    actual = copy.deepcopy(record)
+    actual["model_comparison"]["models"]["xgboost"]["auc_mean"] -= 6e-4
+    actual["paper_replication"]["RMwdaRS_target"]["school"]["xgboost"]["average_precision"] -= 2e-3
+    elsewhere, _ = reproduce.compare(actual, record, strict=False)
+    assert all(c.ok for c in elsewhere)
+    assert sum(not c.within for c in elsewhere) == 2
+    here, _ = reproduce.compare(actual, record)
+    assert [c.key for c in here if not c.ok] == [
+        "model_comparison.models.xgboost.auc_mean",
+        "paper_replication.RMwdaRS_target.school.xgboost.average_precision",
+    ]
+    verdict = record["model_comparison"]["vs_reference"]["xgboost"]["decisive"]
+    actual["model_comparison"]["vs_reference"]["xgboost"]["decisive"] = not verdict
+    failed = [c for c in reproduce.compare(actual, record, strict=False)[0] if not c.ok]
+    assert [c.key for c in failed] == ["model_comparison.vs_reference.xgboost.decisive"]
+
+
+def test_platform_is_read_from_the_environment(record):
+    assert record["environment"]["system"] == "Darwin"
+    assert reproduce.same_platform(copy.deepcopy(record), record)
+    other_cpu = copy.deepcopy(record)
+    other_cpu["environment"]["machine"] = "x86_64"
+    assert not reproduce.same_platform(other_cpu, record)
+    other_os = copy.deepcopy(record)
+    other_os["environment"]["system"] = "Linux"
+    assert not reproduce.same_platform(other_os, record)
+    # A record made before the OS was stored compares the CPU only.
+    older = copy.deepcopy(record)
+    del older["environment"]["system"]
+    assert reproduce.same_platform(other_os, older)
 
 
 def _synthetic_tables(seed: int = 5):

@@ -982,8 +982,8 @@ def _cmd_reproduce(config: Config, args: argparse.Namespace) -> int:
         return 0
 
     expected = reproduce.load_expected()
-    strict = reproduce.same_architecture(record, expected)
-    checks, unrecorded = reproduce.compare(record, expected, strict_counts=strict)
+    strict = reproduce.same_platform(record, expected)
+    checks, unrecorded = reproduce.compare(record, expected, strict=strict)
     failed = [c for c in checks if not c.ok]
     gated = [c for c in checks if c.gated]
     env_then, env_now = expected.get("environment", {}), record["environment"]
@@ -995,9 +995,10 @@ def _cmd_reproduce(config: Config, args: argparse.Namespace) -> int:
         )
     if not strict:
         print(
-            "different CPU architecture from the recording run: thresholded counts "
-            f"({', '.join(sorted(reproduce.THRESHOLDED))}) are reported, not gated; "
-            "every continuous number is gated as usual"
+            "different platform (OS or CPU) from the recording run: thresholded counts "
+            f"({', '.join(sorted(reproduce.THRESHOLDED))}) and every number from "
+            f"{', '.join(sorted(reproduce.PLATFORM_DEPENDENT_MODELS))} are reported, not "
+            "gated; every other number, verdict and list is gated as usual"
         )
         for check in checks:
             if not check.gated and not check.within:
@@ -1018,9 +1019,10 @@ def _cmd_reproduce(config: Config, args: argparse.Namespace) -> int:
             ),
             default=0.0,
         )
+        reported = f"; {len(checks) - len(gated)} reported" if not strict else ""
         print(
             f"\nreproduced: all {len(gated)} gated numbers agree to 3 dp "
-            f"(largest difference {worst:.1e})"
+            f"(largest difference {worst:.1e}{reported})"
         )
     if unrecorded:
         print(f"note: {len(unrecorded)} number(s) not in the record: {unrecorded[:5]}")

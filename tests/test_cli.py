@@ -264,3 +264,28 @@ def test_reproduce_without_the_pinned_data_exits_cleanly(tmp_path, monkeypatch, 
     monkeypatch.setattr(paths, "RAW", tmp_path)
     assert cli.main(["-q", "reproduce"]) == 2
     assert "make data" in capsys.readouterr().err
+
+
+def _rerun_elsewhere(monkeypatch, shift_forest_auc: float):
+    """The Linux x86-64 CI run in miniature, from the committed record."""
+    import copy
+
+    from ecri import reproduce
+
+    record = copy.deepcopy(reproduce.load_expected())
+    record["environment"].update(machine="x86_64", system="Linux")
+    record["model_comparison"]["models"]["xgboost"]["auc_mean"] -= 6e-4
+    record["model_comparison"]["models"]["random_forest"]["auc_mean"] += shift_forest_auc
+    monkeypatch.setattr(reproduce, "run", lambda **_: record)
+
+
+def test_reproduce_on_another_platform_reports_xgboost_and_gates_the_rest(monkeypatch, capsys):
+    _rerun_elsewhere(monkeypatch, shift_forest_auc=0.0)
+    assert cli.main(["-q", "reproduce"]) == 0
+    out = capsys.readouterr().out
+    assert "different platform (OS or CPU)" in out
+    assert "info model_comparison.models.xgboost.auc_mean" in out
+    assert "all 268 gated numbers agree to 3 dp (largest difference 0.0e+00; 115 reported)" in out
+    _rerun_elsewhere(monkeypatch, shift_forest_auc=6e-4)
+    assert cli.main(["-q", "reproduce"]) == 1
+    assert "FAIL model_comparison.models.random_forest.auc_mean" in capsys.readouterr().out
