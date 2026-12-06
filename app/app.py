@@ -32,7 +32,7 @@ def main() -> None:
             "Readers you can support this term", min_value=1, max_value=200, value=30
         )
         directory = st.text_input("Saved model folder", value=str(DEFAULT_BUNDLE))
-        st.link_button("Read the model card", app_support.MODEL_CARD_URL, use_container_width=True)
+        st.link_button("Read the model card", app_support.MODEL_CARD_URL, width="stretch")
 
     try:
         bundle = load_bundle(directory)
@@ -86,7 +86,7 @@ def main() -> None:
         st.warning(warning)
 
     shown = ranking.table.copy()
-    st.dataframe(shown, use_container_width=True, hide_index=True)
+    st.dataframe(shown, width="stretch", hide_index=True)
     st.download_button(
         "Download this review queue as CSV",
         data=shown.to_csv(index=False),
@@ -105,7 +105,7 @@ def main() -> None:
         "growth and negative values toward greater risk. They are shown with uncertainty "
         "notes, not as a decision rule."
     )
-    st.dataframe(drivers.round(3), use_container_width=True, hide_index=True)
+    st.dataframe(drivers.round(3), width="stretch", hide_index=True)
 
     with st.expander("Limits, uncertainty, and safe use", expanded=True):
         st.markdown(
