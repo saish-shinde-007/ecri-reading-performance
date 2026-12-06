@@ -33,6 +33,35 @@ def test_model_card_renders_measurements_from_sidecar(bundle, bundle_dir):
     assert "missingness flags off for deployment" in text
 
 
+def test_model_card_states_only_the_gaps_the_slice_table_shows(bundle, bundle_dir):
+    def render(**columns):
+        fairness = _fairness().assign(auc_gap_verdict=["within noise"] * 2, **columns)
+        return model_card.render(bundle.metadata, fairness, bundle_dir=bundle_dir)
+
+    both = render(auc_high=[0.90, 0.75])
+    assert "No slice's ROC-AUC gap cleared noise." in both
+    assert "Recall-at-risk gaps cleared noise for LEP and SpEd." in both
+    assert "LEP=1 (n=20), whose ROC-AUC could be anywhere from 0.620 to 0.900" in both
+
+    one = render(recall_gap_verdict=["within noise", "gap clears noise"])
+    assert "cleared noise for SpEd, and were within noise for LEP." in one
+
+    tx = render(slice=["Tx", "Tx"], recall_gap_verdict=["gap clears noise"] * 2)
+    assert "cleared noise for intervention arm (Tx)." in tx
+
+    neither = render(recall_gap_verdict=["within noise"] * 2)
+    assert "No slice's recall-at-risk gap cleared noise." in neither
+    assert "intervention arm" not in neither
+
+
+def test_float_coded_groups_and_tiers_read_as_integers():
+    assert model_card._group("1.0") == "1"
+    assert model_card._group(2.0) == "2"
+    assert model_card._group(10.0) == "10"
+    assert model_card._group("0.5") == "0.5"
+    assert model_card._group("low") == "low"
+
+
 def test_model_card_rejects_missing_or_malformed_fairness_data(tmp_path):
     missing = tmp_path / "none.csv"
     try:
