@@ -31,11 +31,13 @@ cv:
 raw-features:
 	$(PY) -m ecri.cli raw-features
 
+# The next four use the gate's 4,000 resamples, so their reports show the same
+# intervals as results/expected.json and the final report.
 maskmlp:
-	$(PY) -m ecri.cli maskmlp --repeats 10
+	$(PY) -m ecri.cli maskmlp --repeats 10 --bootstrap 4000
 
 gain-regression:
-	$(PY) -m ecri.cli gain-regression --repeats 10
+	$(PY) -m ecri.cli gain-regression --repeats 10 --bootstrap 4000
 
 impute:
 	$(PY) -m ecri.cli impute --repeats 5
@@ -47,7 +49,7 @@ explain:
 	$(PY) -m ecri.cli explain --repeats 3
 
 fairness:
-	$(PY) -m ecri.cli fairness --repeats 10
+	$(PY) -m ecri.cli fairness --repeats 10 --bootstrap 4000
 
 calibrate:
 	$(PY) -m ecri.cli calibrate --repeats 5
@@ -56,7 +58,7 @@ school:
 	$(PY) -m ecri.cli school --repeats 10
 
 paper-replication:
-	$(PY) -m ecri.cli paper-replication --all-targets --repeats 10
+	$(PY) -m ecri.cli paper-replication --all-targets --repeats 10 --bootstrap 4000
 
 # T27/T28. `make model` writes models/logistic-RMwidRS_target/, which the app loads.
 model:
@@ -69,7 +71,7 @@ model-card: fairness
 	$(PY) -m ecri.cli model verify
 	$(PY) -m ecri.cli model-card
 
-# T37: install with `uv sync --locked --extra app --extra dev`, then serve the queue.
+# T37: `make install` includes the app extra; this serves the queue.
 app:
 	.venv/bin/streamlit run app/app.py
 
@@ -109,7 +111,7 @@ release-check: lint test
 	$(PY) -m ecri.cli reproduce
 
 # Every report in reports/, plus the saved model, regenerated from scratch.
-all: check eda baseline cv impute importance calibrate school paper-replication model-card
+all: check eda baseline cv raw-features maskmlp gain-regression impute importance explain calibrate school paper-replication model-card
 
 clean:
 	rm -rf reports/figures/*.png reports/*.md reports/*.csv data/interim/* data/processed/*
