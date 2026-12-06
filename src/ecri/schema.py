@@ -46,10 +46,7 @@ ASSESSMENT_NUMERIC = (
     "SAtoS",  # Stanford Achievement, total reading
     "RMwidRS",  # Woodcock Word Identification, baseline
     "RMwdaRS",  # Woodcock Word Attack, baseline
-    "SAwsS",  # Stanford Achievement, word study (raw file, t=0)
-    "SArcS",  # Stanford Achievement, reading comprehension (raw file, t=0)
 )
-RAW_BASELINE_FEATURES = ("SAwsS", "SArcS")
 
 # Classroom and teacher context, constant within a classroom.
 CONTEXT_NUMERIC = (
@@ -101,17 +98,7 @@ ANALYSIS_COLUMNS = (
         "TYearsTeaching",
     )
     + CONSTANT_COLUMNS
-    + (
-        "NWFcls",
-        "NWFwrc",
-        "ORFwc",
-        "SAwrS",
-        "SAsrS",
-        "SAtoS",
-        "RMwidRS",
-        "RMwdaRS",
-        *RAW_BASELINE_FEATURES,
-    )
+    + ASSESSMENT_NUMERIC
     + TARGETS
 )
 

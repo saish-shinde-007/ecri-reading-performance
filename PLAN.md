@@ -156,16 +156,16 @@ Thresholded regression AUC was **0.687 ± 0.004** versus direct classification
 **0.677 ± 0.006**; paired ΔAUC **+0.010**, 95% CI **[−0.002, +0.019]**,
 within noise.
 
-#### T31 · Richer baseline features from the raw file — 2.5% · ✅ shipped
+#### T31 · Richer baseline features from the raw file — 2.5% · ✅ closed: not measured at t=0
 `ECRIRawData.csv` holds `SAwsS` (word study) and `SArcS` (comprehension), which
 the analysis table drops. Join **t=0 rows only**.
 *Done when:* the two measures are joined; `assert_no_leakage` passes; a test
 proves a t≥0.5 row cannot enter the join; the effect is measured at 10 repeats.
 
-Implemented in `loader.join_raw_baseline_features` and measured with
-`ecri raw-features`: on 5-fold school-disjoint CV × 10 repeats, logistic AUC
-was **0.662 ± 0.008** with the raw t=0 measures and **0.662 ± 0.008** without;
-the paired 95% bootstrap interval was **[−0.000, +0.000]**, within noise.
+**Outcome: the premise was wrong.** Both measures are blank for every student at
+t=0 and t=0.5 and exist only at t=1 and t=2, which is outcome time, so there is
+nothing to join (F17). `ecri raw-features` reports the per-time-point counts,
+and the reproduction gate pins them.
 
 #### T32 · Masked-input pre-training (the paper's MaskMLP) — 5% · ✅ shipped
 Reproduce the paper's method: pre-train an MLP on randomly masked inputs with a

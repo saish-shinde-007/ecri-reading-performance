@@ -27,7 +27,7 @@ cv:
 	$(PY) -m ecri.cli cv --repeats 5
 
 raw-features:
-	$(PY) -m ecri.cli raw-features --repeats 10
+	$(PY) -m ecri.cli raw-features
 
 maskmlp:
 	$(PY) -m ecri.cli maskmlp --repeats 10

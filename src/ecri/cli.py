@@ -47,9 +47,7 @@ def cmd_synth(config: Config, args: argparse.Namespace) -> int:
         # the target's own measure. Everyone else is out of scope (F15).
         key = schema.BASELINE_OF_TARGET[config.target]
         in_scope = frame[frame[key].notna()]
-        columns = [schema.STUDENT_ID] + [
-            c for c in schema.FEATURES if c in frame.columns and frame[c].notna().any()
-        ]
+        columns = [schema.STUDENT_ID] + [c for c in schema.FEATURES if c in frame.columns]
         out = paths.INTERIM / "synthetic_rank_input.csv"
         in_scope[columns].to_csv(out, index=False)
         print(
@@ -163,51 +161,37 @@ def _prepared(config: Config) -> tuple[pd.DataFrame, loader.Dataset]:
     frame, report = clean.prepare(
         dataset.frame, config.target, max_missing_rate=config.max_missing_rate
     )
-    frame, added = loader.join_raw_baseline_features(frame)
-    if added:
-        print(f"joined raw baseline features: {', '.join(added)}")
     print(report.summary())
     return frame, dataset
 
 
 def cmd_raw_features(config: Config, args: argparse.Namespace) -> int:
-    """Measure the two safe t=0 raw-file features against the current set."""
-    dataset = _load(config, allow_synthetic=False)
-    frame, report = clean.prepare(
-        dataset.frame, config.target, max_missing_rate=config.max_missing_rate
-    )
+    """When the raw file's two extra assessments were measured (T31, F17)."""
     if not paths.LONGITUDINAL_CSV.is_file():
-        raise FileNotFoundError(f"{paths.LONGITUDINAL_CSV} not found; run `make data`")
+        print(f"{paths.rel(paths.LONGITUDINAL_CSV)} not found; run `make data`", file=sys.stderr)
+        return 2
     raw = pd.read_csv(paths.LONGITUDINAL_CSV)
-    results, _ = evaluate.compare_raw_baseline_features(
-        frame,
-        raw,
-        config.target,
-        base=args.base,
-        strategy=config.split.strategy,
-        n_folds=config.split.n_folds,
-        repeats=args.repeats,
-        seed=config.seed,
+    table = loader.raw_assessment_availability(raw)
+    at_baseline = int(table.loc["t=0", list(loader.RAW_ONLY_ASSESSMENTS)].sum())
+    verdict = (
+        "Neither was measured at t=0, so there is nothing to join: a t=0 join adds two "
+        "empty columns. Both appear only at t=1 and later, which is outcome time, so "
+        "they can never be model inputs."
+        if at_baseline == 0
+        else f"{at_baseline} t=0 values exist; re-open T31."
     )
-    table = evaluate.results_table(results)
-    print(report.summary())
-    print(f"\n{table.round(3).to_string()}")
-    comparisons = evaluate.compare_to_reference(
-        results, "current_features", n_boot=args.bootstrap, seed=config.seed
-    )
-    for comparison in comparisons:
-        print(f"  {comparison.summary()}")
+    print("students with a recorded value, by raw-file time point:")
+    print(table.to_string())
+    print(verdict)
     paths.ensure_dirs()
     out = paths.REPORTS / "raw_features.md"
     out.write_text(
-        f"# Raw baseline features\n\nSource: **{dataset.source}** data. "
-        f"Estimator: `{args.base}`. Target: `{config.target}`. "
-        f"{config.split.n_folds} folds x {args.repeats} repeats, "
-        f"`{config.split.strategy}`-split.\n\n"
-        + to_markdown(table.round(3))
-        + "\n\n## Paired against `current_features`\n\n"
-        + "\n".join(f"- {c.summary()}" for c in comparisons)
-        + "\n"
+        "# Raw-file assessments missing from the analysis table\n\n"
+        f"`{paths.LONGITUDINAL_CSV.name}` has two assessments the analysis table drops: "
+        "`SAwsS` (Stanford word study) and `SArcS` (Stanford reading comprehension). "
+        "Students with a recorded value at each time point:\n\n"
+        + to_markdown(table)
+        + f"\n\n{verdict}\n"
     )
     print(f"wrote {paths.rel(out)}")
     return 0
@@ -1178,10 +1162,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--all-targets", action="store_true", help="run both Word Identification and Word Attack"
     )
 
-    p_raw = sub.add_parser("raw-features", help="measure safe t=0 features from ECRIRawData.csv")
-    p_raw.add_argument("--base", default="logistic")
-    p_raw.add_argument("--repeats", type=int, default=10)
-    p_raw.add_argument("--bootstrap", type=int, default=2000)
+    sub.add_parser("raw-features", help="when the raw file's SAwsS and SArcS were measured (T31)")
 
     p_mask = sub.add_parser("maskmlp", help="compare MaskMLP variants with logistic and MLP")
     p_mask.add_argument("--repeats", type=int, default=10)

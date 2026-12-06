@@ -29,8 +29,6 @@ PLAUSIBLE_RANGES: dict[str, tuple[float, float]] = {
     "SAtoS": (200, 800),
     "RMwidRS": (0, 120),
     "RMwdaRS": (0, 60),
-    "SAwsS": (200, 800),
-    "SArcS": (200, 800),
 }
 
 

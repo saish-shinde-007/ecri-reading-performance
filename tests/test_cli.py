@@ -111,6 +111,35 @@ def test_school_without_metadata_exits_cleanly(capsys, monkeypatch, tmp_path):
     assert "nothing to join" in capsys.readouterr().out
 
 
+def test_raw_features_reports_the_t0_gap(capsys, monkeypatch, tmp_path):
+    import pandas as pd
+
+    raw = tmp_path / "raw.csv"
+    pd.DataFrame(
+        {
+            "StuID": [1.0, 2.0, 1.0, 2.0],
+            "t": [0.0, 0.0, 1.0, 1.0],
+            "SAwsS": [None, None, 510.0, 515.0],
+            "SArcS": [None, None, 520.0, None],
+        }
+    ).to_csv(raw, index=False)
+    monkeypatch.setattr(paths, "LONGITUDINAL_CSV", raw)
+    assert cli.main(["-q", "raw-features"]) == 0
+    assert "Neither was measured at t=0" in capsys.readouterr().out
+    rows = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in (paths.REPORTS / "raw_features.md").read_text().splitlines()
+        if line.startswith("| t=")
+    ]
+    assert rows == [["t=0", "2", "0", "0"], ["t=1", "2", "2", "1"]]
+
+
+def test_raw_features_without_the_raw_file_exits_cleanly(capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "LONGITUDINAL_CSV", tmp_path / "absent.csv")
+    assert cli.main(["-q", "raw-features"]) == 2
+    assert "make data" in capsys.readouterr().err
+
+
 def test_paper_replication_writes_side_by_side_report(capsys, monkeypatch):
     import numpy as np
     import pandas as pd

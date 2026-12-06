@@ -552,18 +552,30 @@ tree's worth of a fixed cut is not meaningfully on either side of it. The
 reproduction gate checks thresholded counts strictly on the recording
 architecture and reports them elsewhere (docs/reproducibility.md §5).
 
-## F17 — The two dropped t=0 assessments add no measurable signal
+## F17 — The two "dropped" assessments were never measured at baseline
 
-`SAwsS` (word study) and `SArcS` (reading comprehension) are now joined from
-`ECRIRawData.csv` after filtering strictly to `t=0`; `Wave` is never used as a
-time point. The join preserves the analysis rows and passes the leakage guard,
-with tests proving a `t≥0.5` row cannot supply either value.
+T31 assumed `ECRIRawData.csv` held two t=0 measures the analysis table
+leaves out: `SAwsS` (Stanford word study) and `SArcS` (Stanford reading
+comprehension). It does not. `ecri raw-features` counts the students with a
+recorded value at each time point:
 
-On the pinned real data, logistic regression under 5-fold school-disjoint CV
-and 10 repeats scored **0.662 ± 0.008** with the two measures and **0.662 ±
-0.008** with the current feature set. The paired 95% bootstrap interval was
-**[−0.000, +0.000]**: the richer baseline is safe, but within noise, so it is
-not evidence for changing the deployed feature set by itself.
+| Time point | Students | `SAwsS` | `SArcS` |
+|---|---|---|---|
+| t=0 | 6,916 | 0 | 0 |
+| t=0.5 | 6,916 | 0 | 0 |
+| t=1 | 6,916 | 6,112 | 6,102 |
+| t=2 | 6,916 | 3,277 | 3,272 |
+
+Both exist only at t=1 and later, which is outcome time: using them would leak
+the label, so they can never be model inputs. Every other raw column with a t=0
+value is already in the analysis table, apart from `Wave`, a recruitment group
+that the leakage guard refuses anyway.
+
+An earlier version of this ticket joined the t=0 rows regardless. That join
+added two all-empty columns to every model and bundle (24 inputs instead of
+22, with the app reporting both as missing for every child). Its "within noise"
+result, a paired interval of [−0.000, +0.000], measured two empty columns. The
+join is gone; the counts above are pinned by the reproduction gate.
 
 ## F18 — Masked-input pre-training does not help this small tabular task
 

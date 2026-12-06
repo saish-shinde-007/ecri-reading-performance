@@ -32,11 +32,7 @@ class Dataset:
 
 def validate(frame: pd.DataFrame, *, require_targets: bool = True) -> None:
     """Fail loudly on anything downstream code assumes."""
-    missing = [
-        c
-        for c in schema.ANALYSIS_COLUMNS
-        if c not in frame.columns and c not in schema.RAW_BASELINE_FEATURES
-    ]
+    missing = [c for c in schema.ANALYSIS_COLUMNS if c not in frame.columns]
     if require_targets and missing:
         raise ContractError(f"missing contract columns: {missing}")
 
@@ -129,35 +125,24 @@ def join_school_meta(
     return joined, columns
 
 
-def join_raw_baseline_features(
-    frame: pd.DataFrame,
-    *,
-    raw: pd.DataFrame | None = None,
-    raw_path: Path | None = None,
-) -> tuple[pd.DataFrame, list[str]]:
-    """Join the raw file's two dropped assessments, using only ``t == 0``.
+# The raw file's two assessments that the analysis table leaves out (T31).
+RAW_ONLY_ASSESSMENTS = ("SAwsS", "SArcS")
 
-    ``Wave`` is deliberately not used here: it is a recruitment group, not a
-    measurement time.  Keeping the time filter in this function makes the
-    prediction boundary explicit and gives callers one safe join to reuse.
+
+def raw_assessment_availability(
+    raw: pd.DataFrame, columns: tuple[str, ...] = RAW_ONLY_ASSESSMENTS
+) -> pd.DataFrame:
+    """Students with a recorded value of each column, per raw-file time point.
+
+    T31 planned to join these at t=0. They were never measured then, only at
+    t=1 and t=2 (F17); the reproduction gate pins these counts.
     """
-    if raw is None:
-        csv_path = raw_path or paths.LONGITUDINAL_CSV
-        if not csv_path.is_file():
-            return frame, []
-        raw = pd.read_csv(csv_path)
-
-    required = {schema.STUDENT_ID, "t", "SAwsS", "SArcS"}
-    missing = sorted(required - set(raw.columns))
+    required = [schema.STUDENT_ID, "t", *columns]
+    missing = [c for c in required if c not in raw.columns]
     if missing:
-        raise ContractError(f"raw file missing columns needed for baseline join: {missing}")
-
-    baseline = raw.loc[raw["t"] == 0, [schema.STUDENT_ID, "SAwsS", "SArcS"]].copy()
-    if baseline[schema.STUDENT_ID].duplicated().any():
-        raise ContractError("raw baseline join has duplicate StuID values at t=0")
-
-    joined = frame.merge(baseline, on=schema.STUDENT_ID, how="left", sort=False)
-    if len(joined) != len(frame):
-        raise ContractError("raw baseline join changed the number of analysis rows")
-    joined.index = frame.index
-    return joined, [c for c in ("SAwsS", "SArcS") if c in joined.columns]
+        raise ContractError(f"raw file missing columns: {missing}")
+    grouped = raw.groupby("t")
+    table = grouped[list(columns)].count()
+    table.insert(0, "students", grouped[schema.STUDENT_ID].nunique())
+    table.index = [f"t={t:g}" for t in table.index]
+    return table.astype(int)

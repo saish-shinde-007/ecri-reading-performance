@@ -207,11 +207,6 @@ def generate(n_rows: int = 6803, seed: int = 20260101) -> SyntheticData:
         df[target] = column
 
     df = _apply_missingness(df, rng, labelled)
-    # These are supplied by the explicit raw-file join in production. Keep
-    # placeholders here so the generated frame satisfies the expanded schema
-    # without changing the established synthetic distributions.
-    df["SAwsS"] = np.nan
-    df["SArcS"] = np.nan
     return SyntheticData(frame=df[list(schema.ANALYSIS_COLUMNS)], labelled_index=labelled)
 
 
