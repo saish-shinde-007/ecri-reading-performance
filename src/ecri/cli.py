@@ -481,24 +481,12 @@ def cmd_explain(config: Config, args: argparse.Namespace) -> int:  # pragma: no 
         repeats=args.repeats,
         seed=config.seed,
     )
-    rho = shap_explain.spearman_with_permutation(result.summary, permutation.table)
-    shared = result.summary.index.intersection(permutation.table.index)
-    shap_rank_map = {feature: rank + 1 for rank, feature in enumerate(result.summary.index)}
-    perm_rank_map = {feature: rank + 1 for rank, feature in enumerate(permutation.table.index)}
-    shifts = sorted(
-        (
-            abs(shap_rank_map[feature] - perm_rank_map[feature]),
-            feature,
-            shap_rank_map[feature],
-            perm_rank_map[feature],
-        )
-        for feature in shared
-    )
-    shifts = shifts[-5:][::-1]
+    agreement = shap_explain.compare_with_permutation(result.summary, permutation.table)
+    rho = agreement["spearman_rho"]
     shift_lines = "\n".join(
-        f"- `{feature}`: SHAP rank {shap_rank}, permutation rank {perm_rank}"
-        for _, feature, shap_rank, perm_rank in shifts
+        f"- {shap_explain.describe_shift(shift)}" for shift in agreement["shifts"]
     )
+    noisy = ", ".join(f"`{f}`" for f in agreement["noisy"]) or "none"
     paths.ensure_dirs()
     student_path = paths.REPORTS / "shap_students.csv"
     result.students.to_csv(student_path, index=False)
@@ -512,14 +500,13 @@ def cmd_explain(config: Config, args: argparse.Namespace) -> int:  # pragma: no 
         f"Permutation agreement (Spearman ρ): **{rho:.3f}**.\n\n"
         "The rankings answer different questions: SHAP measures each feature's "
         "average contribution in the fitted model, while permutation importance "
-        "measures the held-out AUC drop after shuffling a raw column. The largest "
-        "rank shifts in this run were:\n\n"
+        "measures the held-out AUC drop after shuffling a raw column. Correlated "
+        "inputs can share credit under SHAP, and a permutation drop only counts when "
+        "shuffling the column changes the held-out ranking. The largest rank shifts "
+        "in this run were:\n\n"
         f"{shift_lines}\n\n"
-        "These differences are expected: correlated inputs can share predictive "
-        "credit under SHAP, while permutation importance penalises a feature only "
-        "when shuffling it changes held-out ranking. In particular, `rcmistot` "
-        "ranks higher under SHAP than its permutation result, but its permutation "
-        "SD exceeds its mean drop, so it is not stable evidence of importance.\n\n"
+        f"Permutation drops within noise of zero (SD at least the mean drop): {noisy}. "
+        "A rank shift onto one of these is not evidence either way.\n\n"
         f"Per-student long-form explanations: `{paths.rel(student_path)}`.\n"
     )
     print(f"SHAP/permutation Spearman rho: {rho:.3f}")
