@@ -577,106 +577,233 @@ added two all-empty columns to every model and bundle (24 inputs instead of
 result, a paired interval of [−0.000, +0.000], measured two empty columns. The
 join is gone; the counts above are pinned by the reproduction gate.
 
-## F18 — Masked-input pre-training does not help this small tabular task
+## F18 — The paper's masked pre-training collapses, and does not help here
 
-T32 implements the paper's cosine-alignment pre-training for a two-layer MLP,
-with both independent-cell masking and whole-block masking. On pinned real data
-with 5-fold school-disjoint CV × 10 repeats, the results were:
+T32 reproduces the paper's MaskMLP. It is a 64-64 tanh network that min-max
+scales each input to [0, 1] on the training rows and encodes a missing value as
+−1. It is first pre-trained to align each student's embedding with the
+embedding of the same student with 25% of their observed cells hidden (a cosine
+loss), then fine-tuned as a classifier with early stopping. A second variant
+hides whole co-missing blocks instead of single cells. A third trains the same
+network with no pre-training at all: the ablation that isolates what
+pre-training adds.
 
-| Model | ROC-AUC mean ± SD |
-|---|---:|
-| Logistic | **0.662 ± 0.008** |
-| Plain MLP | 0.621 ± 0.027 |
-| MaskMLP, independent cells | 0.526 ± 0.023 |
-| MaskMLP, whole blocks | 0.526 ± 0.023 |
+On the 10-repeat school-disjoint comparison, with 4,000 paired resamples:
 
-Both MaskMLP variants were decisively below logistic under the paired bootstrap
-(gap about +0.091, 95% interval approximately [+0.050, +0.132]). The plain MLP
-remained within noise of logistic, while masked pre-training made this small,
-structured dataset worse rather than better. MaskMLP is not the model to ship.
+| Model | ROC-AUC | vs logistic, 95% CI | vs no pre-training, 95% CI |
+|---|---:|---|---|
+| Logistic regression | **0.662 ± 0.008** | — | — |
+| MaskMLP network, no pre-training | 0.635 ± 0.012 | −0.015 [−0.033, +0.004] · within noise | — |
+| MaskMLP, masked cells | 0.622 ± 0.011 | −0.021 [−0.038, −0.002] · **worse** | −0.006 [−0.013, +0.002] · within noise |
+| MaskMLP, masked blocks | 0.622 ± 0.014 | −0.026 [−0.043, −0.006] · **worse** | −0.011 [−0.020, −0.002] · **worse** |
+| MLP (32-16), for comparison | 0.620 ± 0.026 | −0.004 [−0.024, +0.017] · within noise | — |
 
-## F19 — Boosting and raw-gain regression do not change the model choice
+- **Pre-training does not help.** Cell masking is within noise of no
+  pre-training; block masking is decisively worse than none. Both pre-trained
+  variants are decisively below logistic regression. The un-pre-trained network
+  is within noise of it, with less than half the plain MLP's spread.
+- **The objective collapses.** It has no negative pairs, so mapping every
+  student to one direction minimises it. Fitted once on all 946 labelled
+  students, the cosine loss fell from 0.632 to 0.0007 (cells) and from 0.608 to
+  0.0008 (blocks). The mean cosine between two different students' embeddings
+  reached 0.9997 and 0.9975. Fine-tuning starts from an encoder that has
+  discarded what distinguishes one student from another.
+- **The blocks are learned from co-missingness**, and they recover F5's
+  structure: the three fluency scores (`NWFcls`, `NWFwrc`, `ORFwc`); the three
+  classroom-level measures (`grp_rate`, `rcmistot`, `gnrl_fid`); the teacher
+  survey with Tier-2 minutes (`TKPctCrct`, `Tier2MinRd`, `TYearsTeaching`);
+  and `LEP` with `SpEd`.
 
-T29 evaluated XGBoost and LightGBM with the pinned boost extra under 5-fold
-school-disjoint CV × 10 repeats. Logistic scored **0.662 ± 0.008**, XGBoost
-**0.650 ± 0.006**, and LightGBM **0.634 ± 0.008**. Paired 95% intervals for
-logistic minus each booster were **[−0.025, +0.036]** and **[−0.014, +0.049]**;
-neither difference cleared noise.
+An earlier version of this finding reported 0.526 for both variants and
+concluded that masking hurts. That network never learned: its training AUC was
+0.49. Four defects combined:
 
-T30 predicted the raw Woodcock Word Identification gain (`t=1 − t=0`) using
-only baseline features. Repeated CV gave RMSE **8.158 ± 0.032**, MAE **6.443 ±
-0.027**, and R² **0.156 ± 0.007**. Thresholding the regression prediction
-produced AUC **0.687 ± 0.004**, versus **0.677 ± 0.006** for direct
-classification. The paired ΔAUC was **+0.010 [−0.002, +0.019]**, so the
-apparent gain is borderline and remains within noise after the rerun.
+- an L2 penalty of 1.0 swamped the −1 sentinel inputs;
+- 160 full-batch steps were too few to fit;
+- backpropagation skipped one tanh derivative;
+- the "blocks" were four arbitrary column quarters.
 
-## F20 — SHAP and permutation importance broadly agree, with known rank shifts
+The rewrite is checked against finite-difference gradients in the tests. The
+same network now learns, reaching 0.635 without pre-training.
 
-T33's logistic SHAP explanation on the pinned real data has Spearman **ρ =
-0.828** with the held-out permutation ranking. `RMwidRS` is first under both
-methods. The largest shifts are `grp_rate` (SHAP rank 8 vs permutation 17),
-`SpEd` (15 vs 6), and `rcmistot` (17 vs 11).
+The paper pre-trained on every sample, including the rows it then evaluated
+on. Here pre-training sees each training fold only, so a test row never shapes
+the encoder. MaskMLP is not the model to ship.
 
-This is not a contradiction: SHAP measures average contribution in the fitted
-model and can share credit among correlated inputs, while permutation measures
-the held-out AUC loss after shuffling a raw column. `rcmistot` is the clearest
-warning—its permutation mean drop is smaller than its SD—so its higher SHAP
-rank is not evidence that it is a stable driver. The command writes both a
-global summary plot and a long-form per-student explanation table.
+## F19 — Boosting and regression on the raw gain do not change the model choice
 
-## F21 — AUC is similar across slices, but at-risk recall is not uniform
+**T29.** XGBoost scored **0.648 ± 0.004** (−0.007 [−0.037, +0.024] against
+logistic regression) and LightGBM **0.634 ± 0.008** (−0.018 [−0.050, +0.015]).
+Both are within noise, as F8 predicted for the boosting family. An earlier run
+put XGBoost at 0.650 ± 0.006. It had the two empty T31 columns among its
+inputs (F17), which changes which columns XGBoost's column subsampling draws.
+On the 22 real inputs the figure is 0.648 ± 0.004.
 
-T34 evaluates logistic out-of-fold predictions across LEP, SpEd, Gender, Tx,
-and school free-lunch terciles using 5-fold school-disjoint CV × 10 repeats and
-student bootstrap intervals. No slice's AUC gap versus the rest cleared noise.
-Free-lunch terciles and Gender were also within noise for recall-at-risk.
+**T30.** The label is `gain ≥ 27` (F1), so it discards how far each student
+lands from the cut. A ridge regressor predicts the gain itself (t=1 minus t=0,
+used as the target only), and students are ranked by the prediction. It runs on
+the same school-disjoint folds as everything else, paired against the same
+logistic regression:
 
-Recall-at-risk gaps did clear noise for the binary LEP, SpEd, and Tx slices:
-
-| Slice | Recall at-risk | Gap vs rest | 95% gap interval |
+| | ROC-AUC | Average precision | Accuracy at the cut |
 |---|---:|---:|---:|
-| LEP = 1 | 0.712 | +0.198 | [+0.091, +0.297] |
-| LEP = 0 | 0.515 | −0.190 | [−0.287, −0.087] |
-| SpEd = 1 | 0.783 | +0.249 | [+0.113, +0.370] |
-| SpEd = 0 | 0.535 | −0.231 | [−0.361, −0.093] |
-| Tx = 1 | 0.475 | −0.142 | [−0.234, −0.051] |
-| Tx = 0 | 0.617 | +0.142 | [+0.054, +0.238] |
+| Logistic regression (direct) | 0.662 ± 0.008 | 0.661 | 0.619 |
+| Ridge on the raw gain | 0.666 ± 0.005 | 0.657 | 0.630 |
 
-The complementary signs are expected for binary partitions, but the practical
-message is not neutral: at the default 0.5 cut, the ranker's ability to catch
-at-risk students varies by intervention arm and observed student groups. The
-small SpEd slice (n=71) has especially wide uncertainty. These are routing
-risks for the model card, not evidence that the AUC ranker is universally fair.
+Ridge minus logistic is **+0.003 [−0.010, +0.016]**: within noise. The
+regressor's out-of-fold fit is RMSE 8.35 ± 0.06, MAE 6.56 ± 0.05 and
+R² 0.115 ± 0.012. Baseline information explains about a tenth of the variance
+in the gain. A test proves no t ≥ 0.5 value reaches the features: it checks
+column names, and values against every late score and late-minus-baseline gain.
 
-## F22 — Paper-protocol replication leaves the published numerical gaps unresolved; FreeLunch still does not clear noise
+An earlier version reported 0.687 against 0.677. Its folds ignored schools, so
+every test student's schoolmates were in the training folds. Both numbers sat
+above anything measured school-disjointly, and neither was comparable with
+0.662. On school-disjoint folds the regressor's edge shrinks to +0.003 and stays
+inside the noise.
 
-T35 runs the paper's stated logistic setup rather than the project's broader
-default: its 16 inputs, `-1` missing-value sentinel, 5 folds, and both
-school-disjoint and student splits. The paper calls area under the
-precision-recall curve “AUC”; this finding calls it PR-AUC/AP to avoid confusing
-it with ROC-AUC. Every result below is 10 shuffled repeats of 5-fold CV on the
-946 labelled rows, reported as mean ± SD.
+## F20 — SHAP and permutation importance agree on what matters, with explainable shifts
 
-| Task | Split | Paper accuracy | Replicated accuracy | Paper PR-AUC | Replicated PR-AUC |
-|---|---|---:|---:|---:|---:|
-| Word Identification | school | 0.6119 | 0.6206 ± 0.0082 | 0.6121 | 0.6529 ± 0.0073 |
-| Word Identification | student | 0.6207 | 0.6270 ± 0.0054 | 0.6201 | 0.6616 ± 0.0091 |
-| Word Attack | school | 0.5923 | 0.5899 ± 0.0110 | 0.5591 | 0.6532 ± 0.0110 |
-| Word Attack | student | 0.6281 | 0.6073 ± 0.0051 | 0.5666 | 0.6712 ± 0.0084 |
+T33 explains the logistic model with SHAP and compares its ranking with
+held-out permutation importance (T23, 3 repeats). Spearman **ρ = 0.809**. The
+top three agree exactly: `RMwidRS`, `RMwdaRS`, `Tier2MinRd`. The rest of the top
+five are `NWFwrc` and `Tx` under SHAP, and `SAsrS` and `NWFwrc` under
+permutation.
 
-The accuracy gaps range from −0.0208 to +0.0087; PR-AUC is higher here by
-+0.0408 to +0.1046. These are **not** claims that this implementation improves
-on the paper. Table 1 supplies one five-fold aggregate but no fold assignments,
-random seed, uncertainty, or complete logistic configuration. The released
-analysis table also yields 946 labelled students after the project’s documented
-filtering (F3/F6). Those unresolved protocol and population differences mean
-each numerical gap is documented as unexplained rather than attributed to a
-model change.
+The largest rank shifts:
 
-Adding school free-lunch rate to exactly those 16 inputs remains within noise
-in all four task/split combinations. Its paired PR-AUC differences were +0.0140
-[−0.0023, +0.0310] (Word ID school), +0.0120 [−0.0028, +0.0271] (Word ID
-student), +0.0093 [−0.0043, +0.0227] (Word Attack school), and +0.0097
-[−0.0045, +0.0226] (Word Attack student). FreeLunch stays out of the default
-ranking feature set. `ecri paper-replication --all-targets` writes the
-side-by-side and machine-readable tables.
+| Feature | SHAP rank | Permutation rank | Higher under | Permutation drop |
+|---|---:|---:|---|---|
+| `grp_rate` | 8 | 17 | SHAP | within noise of zero |
+| `SpEd` | 15 | 6 | permutation | above noise |
+| `Tier` | 21 | 14 | permutation | within noise of zero |
+| `rcmistot` | 17 | 11 | permutation | within noise of zero |
+| `ORFwc` | 13 | 18 | SHAP | within noise of zero |
+
+The two methods measure different things:
+
+- **SHAP** is a feature's average contribution to the fitted model's output,
+  and it shares credit among correlated inputs.
+- **Permutation importance** is the held-out AUC lost when one raw column is
+  shuffled.
+
+A shift onto a feature whose permutation drop is within noise of zero (its SD at
+least its mean) is not evidence either way. That covers four of the five shifts.
+
+**`SpEd` is the one robust shift.** Shuffling it costs real held-out AUC, yet
+its average SHAP contribution is small. That fits a rare flag (71 of 946
+students). Most students carry the common value, which moves their score
+only slightly. Shuffling instead hands the rare value, and its large
+coefficient, to random students.
+
+An earlier version of this finding said `rcmistot` had the higher SHAP rank.
+It is the other way round: it ranks higher under permutation (11 against 17).
+The rank-shift sentences are now generated from the computed ranks. An earlier
+run reported ρ = 0.828 on 24 inputs, two of them the empty T31 columns (F17).
+
+## F21 — AUC is similar across groups; at-risk recall at the 0.5 cut is not
+
+T34 slices the reference logistic regression's out-of-fold scores (10
+repeats) by LEP, special education, gender, intervention arm, and school
+free-lunch tercile. This is the deployed model's estimator on its 22 inputs; the
+deployed copy also drops the missingness flags, at no cost in AUC (F14). Each
+group is compared with the rest of the cohort, using 4,000 student bootstrap
+resamples.
+
+**No group's ROC-AUC gap clears noise.** The ranking is about as good for every
+group. The largest gap is the low-poverty tercile, at +0.067 [−0.006, +0.138].
+
+**At-risk recall gaps clear noise for four of the five slices.** At-risk recall
+is the share of students who fell short that the model flags at a 0.5 cut:
+
+| Slice | Group | n | At-risk recall | Gap vs rest, 95% CI |
+|---|---|---:|---:|---|
+| LEP | 1 | 192 | 0.692 | +0.170 [+0.066, +0.275] |
+| LEP | 0 | 751 | 0.523 | −0.162 [−0.266, −0.056] |
+| Special education | 1 | 71 | 0.804 | +0.271 [+0.142, +0.391] |
+| Special education | 0 | 871 | 0.535 | −0.252 [−0.372, −0.118] |
+| Intervention arm (Tx) | 1 | 429 | 0.459 | −0.174 [−0.268, −0.080] |
+| Intervention arm (Tx) | 0 | 517 | 0.633 | +0.174 [+0.080, +0.268] |
+| School free-lunch tercile | low | 316 | 0.647 | +0.121 [+0.020, +0.219] |
+| School free-lunch tercile | high | 315 | 0.438 | −0.193 [−0.286, −0.098] |
+
+Gender (+0.010 [−0.080, +0.103]) and the middle free-lunch tercile are within
+noise.
+
+**The equity flag is the poorest schools.** In the highest-poverty third of
+schools, the model catches 44% of the readers who will fall short. In the
+lowest-poverty third it catches 65%. It does so without ever seeing the
+free-lunch rate (F13).
+
+A ranked queue with a budget does not use the 0.5 cut, but these differences
+say where a fixed threshold would under-serve. The model card states them.
+
+**A correction to an earlier version.** `ecri fairness` joined the school table
+before cross-validating. That made it audit a 23-input model, with `FreeLunch`
+as an input, rather than the 22-input model the project ships. The earlier slice
+table and model card, which found the free-lunch terciles within noise,
+described that other model. The command now fits the shipped feature set, using
+school context only to label the slices. It shares one function with the
+reproduction gate, so the two cannot diverge again.
+
+## F22 — Under the paper's own protocol, logistic regression matches the paper; the flexible models fall short
+
+T35 runs every model in the paper's Table 1 baseline set under the paper's
+stated protocol, for both reading tasks and both split settings. The paper
+calls its precision-recall area "AUC"; this finding calls it PR-AUC (average
+precision) so it is never confused with ROC-AUC. Every number is a 10-repeat
+mean on the 946 labelled students. The protocol:
+
+- the paper's 16 inputs;
+- its missing-value handling: −1 for logistic regression and MaskMLP, 0 for
+  MLP (Zeros), and native NaN for the boosters;
+- 5 folds;
+- school-disjoint and student-level splits.
+
+Accuracy, ours against the paper's:
+
+| Task | Split | Logistic | XGBoost | LightGBM | MLP (Zeros) | MaskMLP |
+|---|---|---|---|---|---|---|
+| Word ID | school | **0.6206** / 0.6119 | 0.5985 / 0.6503 | 0.5910 / 0.6651 | 0.6145 / 0.6725 | 0.5977 / 0.6726 |
+| Word ID | student | **0.6270** / 0.6207 | 0.6197 / 0.6607 | 0.6142 / 0.6711 | 0.6008 / 0.6756 | 0.6141 / 0.6919 |
+| Word Attack | school | 0.5899 / 0.5923 | **0.5981** / 0.6090 | 0.5837 / 0.6223 | 0.5794 / 0.6535 | 0.5715 / 0.6697 |
+| Word Attack | student | **0.6073** / 0.6281 | **0.6073** / 0.6119 | 0.6042 / 0.6385 | 0.5996 / 0.6756 | 0.5913 / 0.6741 |
+
+Bold marks our best model in each row. The final report has every model's SD and
+PR-AUC.
+
+- **Logistic regression reproduces.** It lands within 0.009 of the paper's
+  accuracy on three of the four settings, and 0.021 below on the fourth.
+- **The flexible models mostly do not.** Both MLPs fall 0.06 to 0.10 below the
+  paper's accuracy in every setting, and the boosters 0.04 to 0.07 below on
+  Word ID. Only on Word Attack do the boosters come close: XGBoost within 0.011
+  of the paper, LightGBM 0.03–0.04 below.
+- **The paper's ordering does not appear.** The paper has MaskMLP ≥ MLP >
+  boosters > logistic regression. Here logistic regression is the best or
+  tied-best model on three of the four settings, and XGBoost edges it on Word
+  Attack, school split (0.5981 against 0.5899).
+- **The PR-AUC columns are not comparable.** For Word Attack the paper's
+  logistic and LightGBM PR-areas (0.5591, 0.5593) are below the 57.6%
+  positive rate, which is what a random ranking scores. That suggests the
+  published "AUC" is not average precision on the positive class as computed
+  here. Our PR-AUCs run 0.62–0.69.
+
+The paper gives one five-fold aggregate, with no fold assignment, seed,
+interval, or settings for the boosters and the plain MLP. No single gap can
+therefore be uniquely explained. Logistic regression has the fewest unpublished
+choices, and it comes closest. That points the flexible-model gap at those
+unpublished choices, and at MaskMLP's pre-training on every sample (F18),
+rather than at the data.
+
+Adding the school free-lunch rate to the 16 inputs stays within noise in all
+four settings (PR-AUC differences, logistic regression):
+
+| Task | Split | With minus without free lunch, 95% CI |
+|---|---|---|
+| Word ID | school | +0.014 [−0.003, +0.031] |
+| Word ID | student | +0.012 [−0.003, +0.027] |
+| Word Attack | school | +0.009 [−0.004, +0.023] |
+| Word Attack | student | +0.010 [−0.004, +0.022] |
+
+FreeLunch stays out of the default feature set (F13).
+`ecri paper-replication --all-targets` writes the full side-by-side tables.

@@ -1,4 +1,4 @@
-"""Command line entry point: `ecri {synth,eda,baseline,check}`."""
+"""ECRI early-reading analysis: one subcommand per step, from `check` to `report`."""
 
 from __future__ import annotations
 

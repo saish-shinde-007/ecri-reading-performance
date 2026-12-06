@@ -83,13 +83,29 @@ give the same output, exactly.
 
 ## 4. The gate: `make reproduce`
 
-`ecri reproduce` re-derives, from the pinned data:
+`ecri reproduce` re-derives, from the pinned data, every number the final
+report quotes:
 
 - the **label rule** (F1): both thresholds, and that they hold exactly;
-- the **nine-model comparison** at 10 repeats (F8): every model's AUC, SD,
-  average precision, at-risk recall and Brier score, plus every paired
-  interval against logistic regression and its verdict;
-- the **deployed model's** cross-validated AUC (T27).
+- the **14-model comparison** at 10 repeats (F8, plus T29's boosters and
+  T32's three MaskMLP variants): every model's AUC, SD, average precision,
+  at-risk recall and Brier score, plus every paired interval against logistic
+  regression and its verdict;
+- the **deployed model's** cross-validated AUC (T27);
+- the **raw-file availability counts** behind T31 (F17);
+- **MaskMLP's** pre-training effect against its no-pre-training ablation, its
+  collapse diagnostics and its learned co-missingness blocks (T32, F18);
+- the **gain regression** against direct classification on the same folds
+  (T30, F19);
+- the **fairness slices**: every group's AUC, at-risk recall and both gap
+  intervals (T34, F21);
+- the **paper-protocol replication**: all five Table 1 models, both tasks, both
+  splits, and the paired free-lunch re-test (T35, F22);
+- **SHAP against permutation importance**: Spearman ρ, both top-five lists and
+  the largest rank shifts (T33, F20).
+
+`ecri reproduce` needs the `boost` and `explain` extras, which `make install`
+includes; it names any that are missing rather than recording a smaller set.
 
 It compares each value with `results/expected.json`, the committed record:
 
@@ -97,9 +113,10 @@ It compares each value with `results/expected.json`, the committed record:
 |---|---|
 | a number moves by more than 0.0005 | **fail**: names the number, old → new |
 | a "clears noise" verdict flips | **fail**, even if the numbers stay close |
+| a list changes (a top-five ranking, a learned block) | **fail**: lists compare exactly |
 | a recorded number is missing | **fail** |
 | a number not in the record appears | reported, not failed |
-| a thresholded count (at-risk recall) moves, on a **different CPU architecture** from the record | reported, not failed (§5) |
+| a thresholded count (at-risk recall, accuracy, or a gap in either) moves, on a **different CPU architecture** from the record | reported, not failed (§5) |
 | the canonical configuration changed | refused: the numbers aren't comparable |
 | the data differs from the pins | refused before anything runs |
 

@@ -31,7 +31,7 @@ Run `make verify` to check it yourself. Consequences, in order of importance:
    perfect leak. `ecri.split.assert_no_leakage()` enforces this and raises
    rather than warns.
 
-Full write-up, with five further measured findings: **[docs/findings.md](docs/findings.md)**.
+Full write-up, with all 22 measured findings: **[docs/findings.md](docs/findings.md)**.
 
 ## Results so far
 
@@ -60,10 +60,15 @@ Full write-up, with five further measured findings: **[docs/findings.md](docs/fi
 
 What the intervals say:
 
-- **Nothing beats logistic regression.** Every flexible model sits inside the
-  noise band, and the MLP's spread is several times logistic's. Logistic is the
-  model to ship: the most accurate, the most stable, and explainable to a
-  teacher. (F8)
+- **Nothing beats logistic regression.** Of fourteen models, including
+  XGBoost, LightGBM and the paper's MaskMLP, every flexible one is within noise
+  of it or decisively below it. Logistic is the model to ship: the most
+  accurate, and explainable to a teacher. (F8, F18, F19)
+- **The paper's MaskMLP does not help here.** Its pre-training collapses every
+  student onto one embedding direction. The same network without pre-training
+  does as well or better. (F18)
+- **Predicting the raw gain does not help either.** A ridge regressor on the
+  gain ties direct classification on the same school-disjoint folds. (F19)
 - **An AUC near 0.66 is a real result.** The best single feature correlates at
   |r| = 0.20, and the multivariate model beats the single-feature one
   decisively. Anything near 0.9 here would be a leak. (F3, F7)
@@ -76,19 +81,26 @@ What the intervals say:
   other student in the cohort that score is missing, so it is not a
   whole-school screener. (F15)
 - **Five or six features carry it**; baseline Word ID is an order of magnitude
-  ahead of everything else (F12). **Imputation choice doesn't matter** (F10),
-  and **school racial composition is excluded**: it adds nothing, and a
+  ahead of everything else (F12, F20). **Imputation choice doesn't matter**
+  (F10), and **school racial composition is excluded**: it adds nothing, and a
   support-allocation tool must not use it (F13).
+- **At-risk recall is not the same for every group.** AUC is similar across
+  groups. At a fixed 0.5 cut, though, the model catches 44% of the readers who
+  will fall short in the highest-poverty schools, against 65% in the
+  lowest-poverty ones. The ranked queue does not use that cut, and the model
+  card states the gap. (F21)
+- **Under the paper's own protocol, logistic regression reproduces the paper.**
+  The paper's flexible models do not reach their published numbers. (F22)
 
 Every finding, with the numbers behind it: **[docs/findings.md](docs/findings.md)**.
 
 ## Quick start
 
 ```bash
-make install     # uv venv + editable install
+make install     # the locked environment, every extra
 make check       # validate the contract, run the leakage guard
 make eda         # reports/eda.md + figures
-make cv          # 9-model comparison, repeated CV, paired bootstrap
+make cv          # every registered model (14), repeated CV, paired bootstrap
 make calibrate   # reliability curves + cost-justified threshold
 make importance  # permutation importance, two model families
 make model       # train, calibrate, save and verify the deployable model
@@ -99,7 +111,7 @@ make reproduce   # re-derive every headline number; fails if any moves
 ### Support-queue app
 
 ```bash
-uv sync --locked --extra dev --extra app
+make install     # includes the app extra
 make model       # writes models/logistic-RMwidRS_target/
 make app         # opens the Streamlit support queue
 ```
@@ -157,7 +169,17 @@ data/raw/ECRIDataSet.csv ──┐
 | [`metrics.py`](src/ecri/metrics.py) | Classification metrics + at-risk recall |
 | [`models/baselines.py`](src/ecri/models/baselines.py) | The five baselines |
 | [`eda.py`](src/ecri/eda.py) | Regenerates every number in findings.md |
-| [`cli.py`](src/ecri/cli.py) | `ecri check / synth / eda / baseline` |
+| [`models/zoo.py`](src/ecri/models/zoo.py) | The model registry: one name per candidate |
+| [`evaluate.py`](src/ecri/evaluate.py) | Repeated school-disjoint CV and the paired bootstrap |
+| [`calibrate.py`](src/ecri/calibrate.py) · [`interpret.py`](src/ecri/interpret.py) | Calibration and thresholds; held-out permutation importance |
+| [`masked_mlp.py`](src/ecri/masked_mlp.py) · [`maskmlp_study.py`](src/ecri/maskmlp_study.py) | The paper's MaskMLP and its ablation (T32) |
+| [`gain_regression.py`](src/ecri/gain_regression.py) | Regression on the raw Woodcock gain (T30) |
+| [`shap_explain.py`](src/ecri/shap_explain.py) · [`fairness.py`](src/ecri/fairness.py) | SHAP explanations (T33); fairness slices (T34) |
+| [`paper_replication.py`](src/ecri/paper_replication.py) | The paper's own protocol, all five Table 1 models (T35) |
+| [`persist.py`](src/ecri/persist.py) · [`inference.py`](src/ecri/inference.py) | The saved model with provenance; `rank(records, budget)` |
+| [`model_card.py`](src/ecri/model_card.py) · [`final_report.py`](src/ecri/final_report.py) | The generated model card and final report |
+| [`reproduce.py`](src/ecri/reproduce.py) | The reproduction gate behind `results/expected.json` |
+| [`cli.py`](src/ecri/cli.py) | `ecri check / cv / maskmlp / fairness / model / rank / reproduce / …` |
 
 Three decisions worth knowing before reading the code:
 

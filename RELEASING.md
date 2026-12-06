@@ -49,9 +49,10 @@ certify the numbers that report quotes.
 
 ## Adding a model to the gate
 
-When a new model should appear in the README table (T29's boosting models,
-T32's MaskMLP), add its registry name to `CANONICAL_MODELS` in
-`src/ecri/reproduce.py` and its display name to `DISPLAY`. Then run
+When a new model should appear in the README table (as T29's boosting models
+and T32's MaskMLP variants did for `v1.0.0`), add its registry name to
+`CANONICAL_MODELS` in `src/ecri/reproduce.py` and its display name to
+`DISPLAY`. Then run
 `reproduce --write`, which records it and regenerates the README table. Until
 then, `ecri reproduce` reports the new model's numbers as "not in the record",
 and `test_the_record_covers_every_canonical_model` fails, so a model can't be

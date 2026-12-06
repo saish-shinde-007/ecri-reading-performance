@@ -136,11 +136,13 @@ likely outcome — and a fine one to report.
 *Done when:* both appear in the comparison table at 10 repeats; one CI leg
 installs the extra.
 
-The boost extra is installed in the Python 3.12 CI leg. On 5-fold
-school-disjoint CV × 10 repeats, logistic scored **0.662 ± 0.008**, XGBoost
-**0.650 ± 0.006**, and LightGBM **0.634 ± 0.008**. Neither difference from
-logistic cleared the paired bootstrap interval: logistic − XGBoost
-**[−0.025, +0.036]**, logistic − LightGBM **[−0.014, +0.049]**.
+Every extra is installed in the Python 3.12 CI leg and in the reproduce job.
+On 5-fold school-disjoint CV × 10 repeats, logistic scored **0.662 ± 0.008**,
+XGBoost **0.648 ± 0.004**, and LightGBM **0.634 ± 0.008**. Neither difference
+from logistic clears the paired bootstrap interval: XGBoost
+**−0.007 [−0.037, +0.024]**, LightGBM **−0.018 [−0.050, +0.015]** (F19). Both
+models are in the reproduction gate. An earlier 0.650 ± 0.006 for XGBoost
+included T31's two empty columns.
 
 #### T30 · Regression on raw gain — 3% · ✅ shipped
 The label throws information away: it is `gain ≥ 27` (F1). Predict the gain
@@ -150,11 +152,13 @@ threshold the prediction.
 direct classification on the same folds with the paired bootstrap; a test
 proves no t≥0.5 value reaches the features.
 
-`ecri gain-regression` now reports the real-data result: RMSE **8.158 ±
-0.032**, MAE **6.443 ± 0.027**, and R² **0.156 ± 0.007** over 10 repeats.
-Thresholded regression AUC was **0.687 ± 0.004** versus direct classification
-**0.677 ± 0.006**; paired ΔAUC **+0.010**, 95% CI **[−0.002, +0.019]**,
-within noise.
+`ecri gain-regression` fits a ridge regressor on the same school-disjoint
+folds as every other model, paired against the same logistic regression.
+Ranking by the predicted gain scores **0.666 ± 0.005** against
+**0.662 ± 0.008**, a difference of **+0.003 [−0.010, +0.016]**: within noise.
+The regressor's fit is RMSE **8.35 ± 0.06**, MAE **6.56 ± 0.05** and
+R² **0.115 ± 0.012** (F19). An earlier version used folds that mixed schools,
+so its 0.687 and 0.677 could not be compared with anything else here.
 
 #### T31 · Richer baseline features from the raw file — 2.5% · ✅ closed: not measured at t=0
 `ECRIRawData.csv` holds `SAwsS` (word study) and `SArcS` (comprehension), which
@@ -176,12 +180,17 @@ survey, the assessment session) rather than independent cells.
 repeats, and the result stated plainly whether or not it wins. The plain MLP
 already sits within noise of logistic with 3.5× its variance (F8).
 
-Implemented as `masked_mlp` and `masked_mlp_blocks`, with cosine-alignment
-pre-training and independent-cell versus whole-block masking. On 5-fold
-school-disjoint CV × 10 repeats, logistic scored **0.662 ± 0.008**, plain MLP
-**0.621 ± 0.027**, independent-mask MaskMLP **0.526 ± 0.023**, and block-mask
-MaskMLP **0.526 ± 0.023**. Both MaskMLP variants lose decisively to logistic;
-the paired intervals are approximately **[+0.050, +0.132]** for the gap.
+Implemented as `masked_mlp` and `masked_mlp_blocks`, following the paper:
+a 64-64 network, min-max inputs with −1 for missing, and a 25% cosine-alignment
+mask. The blocks are learned from co-missingness. `masked_mlp_nopretrain` is
+the ablation. On 5-fold school-disjoint CV × 10 repeats, MaskMLP scored
+**0.622 ± 0.011** (cells) and **0.622 ± 0.014** (blocks), both decisively
+below logistic's **0.662 ± 0.008**. The same network without pre-training
+scored **0.635 ± 0.012**, within noise of logistic. Pre-training never helps:
+cell masking ties no pre-training, and block masking is decisively worse,
+**−0.011 [−0.020, −0.002]**. The objective collapses: two different students'
+embeddings end with a mean cosine of 0.9997 (F18). An earlier version never
+learned (0.526, training AUC 0.49); it was rewritten and gradient-checked.
 
 #### T33 · SHAP explanations — 2.5% · ✅ shipped
 Behind the `explain` extra.
@@ -191,11 +200,12 @@ disagreement explained.
 
 `ecri explain` now writes `reports/figures/shap_summary_logistic.png`,
 `reports/shap_students.csv`, and `reports/shap.md`. On the pinned real data,
-SHAP and held-out permutation importance had Spearman **ρ = 0.828**. The
-largest shifts were `grp_rate` (SHAP 8 vs permutation 17), `SpEd` (15 vs 6),
-and `rcmistot` (17 vs 11); the report explains that SHAP shares credit among
-correlated inputs while permutation measures held-out ranking disruption, and
-that `rcmistot` is not stable because its permutation SD exceeds its mean.
+SHAP and held-out permutation importance agree with Spearman **ρ = 0.809**,
+and their top three are identical. The largest shifts are `grp_rate` (SHAP 8,
+permutation 17), `SpEd` (15 against 6), `Tier` (21 against 14), `rcmistot`
+(17 against 11) and `ORFwc` (13 against 18). All but `SpEd` sit on permutation
+drops within noise of zero. The shift sentences are generated from the computed
+ranks; an earlier hand-written one had `rcmistot`'s direction backwards (F20).
 
 #### T34 · Fairness slice analysis — 3% · ✅ shipped
 Per-slice AUC and recall-at-risk for `LEP`, `SpEd`, `Gender`, `Tx`, and school
@@ -207,11 +217,13 @@ than the noise is called out in the model card.
 
 `ecri fairness` writes `reports/fairness.md` and
 `reports/fairness_slices.csv`. On 5-fold school-disjoint CV × 10 repeats, no
-AUC gap cleared its 95% bootstrap interval. Recall-at-risk gaps did clear noise
-for LEP, SpEd, and Tx (the largest were SpEd=1 versus the rest, +0.249
-[+0.113, +0.370], and SpEd=0, −0.231 [−0.361, −0.093]); free-lunch terciles
-and Gender were within noise. These recall differences are called out for the
-model card rather than hidden by pooled AUC.
+AUC gap clears its 95% bootstrap interval. At-risk recall gaps clear noise for
+LEP, SpEd, the intervention arm and school free-lunch tercile; Gender is within
+noise. The largest gap is SpEd=1 against the rest, **+0.271 [+0.142, +0.391]**.
+The most consequential is the highest-poverty tercile, **0.438** against
+**0.647** in the lowest (F21). The model card states both. An earlier version
+audited a 23-input model with free lunch as an input; the command now audits
+the shipped 22-input model, through the same function as the gate.
 
 #### T35 · Replicate the paper's numbers — 4% · ✅ shipped
 Compare against the published School-split and student-split results, under
@@ -220,11 +232,13 @@ protocol while there.
 *Done when:* a side-by-side table with every gap explained, or documented as
 unexplained.
 
-`ecri paper-replication --all-targets` reproduces the stated 16-input, `-1`
-missing-sentinel logistic protocol at 5 folds × 10 repeats for both reading
-tasks and split modes. Its side-by-side table documents the unresolved gaps to
-the paper's point estimates; FreeLunch remains within noise under every mode
-(F22).
+`ecri paper-replication --all-targets` runs all five Table 1 models
+(logistic regression, XGBoost, LightGBM, MLP (Zeros), MaskMLP) under the
+paper's 16 inputs and missing-value handling, at 5 folds × 10 repeats, for
+both reading tasks and both splits. Logistic regression lands within 0.009 of
+the paper's accuracy on three settings of four. The flexible models fall short
+of their published numbers, the MLPs by 0.06–0.10. FreeLunch stays within noise
+in every setting (F22).
 
 #### T36 · Model card and ethics statement — 1.5% · ✅ shipped
 Intended use, population (946 Tier-2 at-risk readers, 44 schools), performance
@@ -235,9 +249,10 @@ ratio behind any threshold (F11).
 sidecar, and the app links to it.
 
 `ecri model-card` now renders [docs/model_card.md](docs/model_card.md) from a
-saved `model.json` and T34's machine-readable slice table. `make model-card`
-trains a 10-repeat sidecar and regenerates both sources. The future app's
-visible model-card link remains specified in [docs/inference.md](docs/inference.md).
+saved `model.json` and T34's machine-readable slice table, including the
+sentences that say which slice gaps clear noise. `make model-card` trains a
+10-repeat sidecar and regenerates both sources. The app (T37) links to the card
+on every screen.
 
 #### T37 · Streamlit app — 5% · ✅ shipped
 The proposal's "Early Reading Risk Predictor", built on T28. **Frame it as a
@@ -248,10 +263,10 @@ limits on screen.
 *Done when:* runs from the `app` extra; loads a T27 artefact; has a budget
 slider; never displays a bare flag without the cost ratio behind it.
 
-`app/app.py` runs through `make app` after installing the `app` extra. It uses
-`rank(records, budget)` directly, preserves all scope and input notes, shows
-per-reader logistic contributions as non-causal context, and links visibly to
-the model card.
+`app/app.py` runs through `make app` (`make install` includes the `app`
+extra). It uses `rank(records, budget)` directly, preserves all scope and input
+notes, shows per-reader logistic contributions as non-causal context, and links
+visibly to the model card.
 
 #### T38 · Final report — 2% · ✅ shipped
 Generated from the committed artefacts so it cannot drift from the code.
@@ -260,8 +275,10 @@ run.
 
 `make report` first runs the reproduction gate, then renders
 [docs/final_report.md](docs/final_report.md) exclusively from
-`results/expected.json`. The final report is tested byte-for-byte against that
-record, so changing a displayed metric requires a deliberate re-record.
+`results/expected.json`. The record now holds every phase-2b result, and the
+report's conclusions follow its intervals. The final report is tested
+byte-for-byte against that record, so changing a displayed metric requires a
+deliberate re-record.
 
 ---
 
