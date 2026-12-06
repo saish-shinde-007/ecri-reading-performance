@@ -76,10 +76,74 @@ def test_a_missing_number_fails(record):
 
 def test_new_numbers_are_reported_not_failed(record):
     actual = copy.deepcopy(record)
-    actual["model_comparison"]["models"]["xgboost"] = {"auc_mean": 0.66}
+    actual["model_comparison"]["models"]["catboost"] = {"auc_mean": 0.66}
     checks, unrecorded = reproduce.compare(actual, record)
     assert all(c.ok for c in checks)
-    assert unrecorded == ["model_comparison.models.xgboost.auc_mean"]
+    assert unrecorded == ["model_comparison.models.catboost.auc_mean"]
+
+
+def test_the_record_covers_every_phase2b_result(record):
+    assert record["format"] == reproduce.FORMAT
+    assert set(reproduce.COMPARED) <= set(record)
+    assert record["raw_features"]["SAwsS"]["t0"] == record["raw_features"]["SArcS"]["t0"] == 0
+    assert set(record["maskmlp"]["pretraining_effect"]) == {"masked_mlp", "masked_mlp_blocks"}
+    assert set(record["fairness"]) == {"LEP", "SpEd", "Gender", "Tx", "FreeLunchTercile"}
+    replication = record["paper_replication"]
+    assert set(replication) == {"RMwidRS_target", "RMwdaRS_target"}
+    for splits in replication.values():
+        assert set(splits) == {"school", "student"}
+        for cell in splits.values():
+            assert set(cell) == {
+                "logistic",
+                "xgboost",
+                "lightgbm",
+                "mlp_zeros",
+                "maskmlp",
+                "freelunch",
+            }
+    assert -1.0 <= record["explanations"]["spearman_rho"] <= 1.0
+
+
+def test_the_gain_regressions_classifier_is_the_model_comparison_logistic(record):
+    logistic = record["model_comparison"]["models"]["logistic"]
+    classifier = record["gain_regression"]["classifier"]
+    assert classifier["auc_mean"] == logistic["auc_mean"]
+    assert classifier["auc_sd"] == logistic["auc_sd"]
+
+
+def test_lists_in_the_record_compare_exactly(record):
+    actual = copy.deepcopy(record)
+    actual["explanations"]["shap_top"] = actual["explanations"]["shap_top"][::-1]
+    failed = [c for c in reproduce.compare(actual, record)[0] if not c.ok]
+    assert [c.key for c in failed] == ["explanations.shap_top"]
+
+
+def test_exact_label_rule_accuracy_stays_gated_across_architectures(record):
+    actual = copy.deepcopy(record)
+    actual["label_rule"]["RMwidRS_target"]["accuracy"] = 0.99
+    failed = [c for c in reproduce.compare(actual, record, strict_counts=False)[0] if not c.ok]
+    assert [c.key for c in failed] == ["label_rule.RMwidRS_target.accuracy"]
+
+
+def test_paper_accuracy_is_a_thresholded_count(record):
+    actual = copy.deepcopy(record)
+    cell = actual["paper_replication"]["RMwidRS_target"]["school"]["xgboost"]
+    cell["accuracy_mean"] += 1e-3
+    elsewhere, _ = reproduce.compare(actual, record, strict_counts=False)
+    assert all(c.ok for c in elsewhere)
+    here, _ = reproduce.compare(actual, record)
+    key = "paper_replication.RMwidRS_target.school.xgboost.accuracy_mean"
+    assert [c.key for c in here if not c.ok] == [key]
+
+
+def test_the_gate_names_missing_extras(monkeypatch):
+    import importlib.util
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name: None if name == "shap" else real(name)
+    )
+    assert reproduce._missing_extras() == ["explain (shap)"]
 
 
 def test_a_changed_configuration_is_refused(record):
@@ -153,3 +217,98 @@ def test_architecture_is_read_from_the_environment(record):
         "x86_64" if record["environment"]["machine"] != "x86_64" else "arm64"
     )
     assert not reproduce.same_architecture(other, record)
+
+
+def _synthetic_tables(seed: int = 5):
+    import numpy as np
+    import pandas as pd
+
+    from ecri import datagen
+
+    analysis = datagen.generate_frame(n_rows=1400, seed=seed)
+    rng = np.random.default_rng(seed)
+    ids = analysis["StuID"].to_numpy()
+    n = len(ids)
+
+    def gain(target: str, cut: float) -> np.ndarray:
+        y = analysis[target].to_numpy()
+        distance = rng.exponential(5.0, n) + 0.5
+        return np.where(
+            np.isnan(y), rng.normal(cut, 5.0, n), np.where(y == 1, cut + distance, cut - distance)
+        )
+
+    wid, wda = rng.normal(50, 10, n), rng.normal(20, 5, n)
+    longitudinal = pd.concat(
+        [
+            pd.DataFrame(
+                {
+                    "StuID": ids,
+                    "t": 0.0,
+                    "RMwidRS": wid,
+                    "RMwdaRS": wda,
+                    "SAwsS": np.nan,
+                    "SArcS": np.nan,
+                }
+            ),
+            pd.DataFrame(
+                {
+                    "StuID": ids,
+                    "t": 1.0,
+                    "RMwidRS": wid + gain("RMwidRS_target", 27.0),
+                    "RMwdaRS": wda + gain("RMwdaRS_target", 11.0),
+                    "SAwsS": 500.0,
+                    "SArcS": 505.0,
+                }
+            ),
+        ],
+        ignore_index=True,
+    )
+    meta = pd.DataFrame({"SchlID": np.arange(1, 45), "FreeLunch": np.linspace(0.1, 0.9, 44)})
+    return analysis, longitudinal, meta
+
+
+def test_derive_builds_every_section_on_synthetic_tables(monkeypatch):
+    from ecri import loader
+
+    analysis, longitudinal, meta = _synthetic_tables()
+    monkeypatch.setattr(loader, "load_school_meta", lambda: meta)
+    config = dict(reproduce.CANONICAL, n_folds=3, repeats=1, bootstrap=30, bundle_repeats=1)
+    try:
+        import shap  # noqa: F401
+
+        explain = True
+    except ImportError:
+        explain = False
+    record = reproduce.derive(
+        analysis,
+        longitudinal,
+        config,
+        models=("logistic", "masked_mlp", "masked_mlp_blocks", "masked_mlp_nopretrain", "majority"),
+        paper_models=("logistic", "mlp_zeros"),
+        explain=explain,
+        progress=lambda message: None,
+    )
+    assert record["label_rule"]["RMwidRS_target"]["accuracy"] == 1.0
+    assert record["raw_features"]["SAwsS"] == {"t0": 0, "t1": len(analysis)}
+    assert set(record["model_comparison"]["vs_reference"]) == {
+        "masked_mlp",
+        "masked_mlp_blocks",
+        "masked_mlp_nopretrain",
+        "majority",
+    }
+    assert set(record["maskmlp"]["collapse"]) == {"masked_mlp", "masked_mlp_blocks"}
+    gain = record["gain_regression"]
+    assert gain["threshold"] == 27.0
+    assert (
+        gain["classifier"]["auc_mean"]
+        == record["model_comparison"]["models"]["logistic"]["auc_mean"]
+    )
+    assert set(record["fairness"]) == {"LEP", "SpEd", "Gender", "Tx", "FreeLunchTercile"}
+    assert set(record["fairness"]["FreeLunchTercile"]) == {"low", "middle", "high"}
+    cell = record["paper_replication"]["RMwdaRS_target"]["student"]
+    assert set(cell) == {"logistic", "mlp_zeros", "freelunch"}
+    assert (record["explanations"] != {}) == explain
+    json_ready = reproduce.json.dumps(record)  # every value must serialise
+    assert "NaN" not in json_ready
+    checks, unrecorded = reproduce.compare(record, record)
+    assert all(c.ok for c in checks) and unrecorded == []

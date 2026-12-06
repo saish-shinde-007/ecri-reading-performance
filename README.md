@@ -36,14 +36,19 @@ Full write-up, with five further measured findings: **[docs/findings.md](docs/fi
 ## Results so far
 
 <!-- results:start -->
-9 models, 5-fold school-disjoint CV repeated 10 times, ROC-AUC on out-of-fold predictions, Word Identification target. Intervals are a paired bootstrap over students with the folds held fixed (4,000 resamples).
+14 models, 5-fold school-disjoint CV repeated 10 times, ROC-AUC on out-of-fold predictions, Word Identification target. Intervals are a paired bootstrap over students with the folds held fixed (4,000 resamples).
 
 | Model | AUC | vs logistic regression, 95% CI |
 |---|---|---|
 | **Logistic regression** | **0.662 ± 0.008** | — |
 | Random forest | 0.652 ± 0.005 | −0.008 [−0.038, +0.022] · within noise |
+| XGBoost | 0.648 ± 0.004 | −0.007 [−0.037, +0.024] · within noise |
 | Hist gradient boosting | 0.644 ± 0.008 | −0.006 [−0.037, +0.025] · within noise |
 | Hist GB, native NaN | 0.641 ± 0.010 | −0.009 [−0.039, +0.022] · within noise |
+| MaskMLP network, no pre-training | 0.635 ± 0.012 | −0.015 [−0.033, +0.004] · within noise |
+| LightGBM | 0.634 ± 0.008 | −0.018 [−0.050, +0.015] · within noise |
+| MaskMLP, masked cells | 0.622 ± 0.011 | −0.021 [−0.038, −0.002] · **worse** |
+| MaskMLP, masked blocks | 0.622 ± 0.014 | −0.026 [−0.043, −0.006] · **worse** |
 | MLP (32-16) | 0.620 ± 0.026 | −0.004 [−0.024, +0.017] · within noise |
 | Decision tree, depth 3 | 0.600 ± 0.014 | −0.048 [−0.084, −0.012] · **worse** |
 | Logistic, baseline score only | 0.593 ± 0.002 | −0.072 [−0.108, −0.036] · **worse** |

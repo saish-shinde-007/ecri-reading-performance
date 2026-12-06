@@ -3,8 +3,10 @@
 PY := .venv/bin/python
 
 # Exactly the versions in uv.lock; --locked fails if pyproject and the lock disagree.
+# Every extra: the reproduction gate needs boost (XGBoost, LightGBM) and
+# explain (SHAP); the app needs app.
 install:
-	uv sync --locked --extra dev
+	uv sync --locked --all-extras
 
 # Pinned to a commit of the dataset repo; every file is checked against its sha256.
 data:

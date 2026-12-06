@@ -37,7 +37,7 @@ jobs:
         # without re-locking, so the CI environment can never drift silently.
         run: |
           echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
-          if [ "${{ matrix.python-version }}" = "3.12" ]; then uv sync --locked --extra dev --extra boost --extra app; else uv sync --locked --extra dev; fi
+          if [ "${{ matrix.python-version }}" = "3.12" ]; then uv sync --locked --all-extras; else uv sync --locked --extra dev; fi
 
       - name: Confirm the interpreter matches the matrix
         run: python -c "import sys; assert sys.version.startswith('${{ matrix.python-version }}'), sys.version; print(sys.version)"
@@ -108,9 +108,10 @@ jobs:
           python-version: "3.12"
 
       - name: Install from the lock
+        # The record includes XGBoost, LightGBM (boost) and SHAP (explain).
         run: |
           echo "$VIRTUAL_ENV/bin" >> "$GITHUB_PATH"
-          uv sync --locked --extra dev
+          uv sync --locked --extra dev --extra boost --extra explain
 
       - name: Fetch the pinned data
         run: python tools/fetch_data.py
