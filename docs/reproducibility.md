@@ -114,7 +114,8 @@ report quotes:
   the largest rank shifts (T33, F20).
 
 `ecri reproduce` needs the `boost` and `explain` extras, which `make install`
-includes; it names any that are missing rather than recording a smaller set.
+includes; it names any that are missing or fail to import (§2) rather than
+recording a smaller set.
 
 It compares each value with `results/expected.json`, the committed record:
 
@@ -125,7 +126,7 @@ It compares each value with `results/expected.json`, the committed record:
 | a list changes (a top-five ranking, a learned block) | **fail**: lists compare exactly |
 | a recorded number is missing | **fail** |
 | a number not in the record appears | reported, not failed |
-| a thresholded count (at-risk recall, accuracy, or a gap in either) moves, on a **different CPU architecture** from the record | reported, not failed (§5) |
+| a thresholded count (at-risk recall, accuracy, or a gap in either) or any XGBoost number moves, on a **different platform** (OS or CPU) from the record | reported, not failed (§5); verdicts and lists stay gated |
 | the canonical configuration changed | refused: the numbers aren't comparable |
 | the data differs from the pins | refused before anything runs |
 
@@ -141,23 +142,25 @@ intervals were 0.001 stale.
 
 ## 5. Where it has been reproduced
 
-Each run is a fresh `git clone`, then `make install`, `make data`, `make
-release-check` and every target of `make all`. The record was made on the M4.
+The `v1.0.0` record was made on the laptop. Each check below is a fresh `git
+clone`, then `make install`, `make data`, `make release-check` and every target
+of `make all`. CI also runs `ecri reproduce` on Linux for every pull request.
 
-| Machine | CPU | Python | Gated numbers | Largest difference |
+| Machine | Platform | Python | Gated numbers | Largest difference |
 |---|---|---|---|---|
-| Compute box (M4, 12 cores) | arm64, macOS | 3.12.3 | 85 of 85 agree | **0.0** |
-| Laptop (M1 Air, 8 cores) | arm64, macOS | 3.12.9 | 85 of 85 agree | **0.0** |
-| CI runner (GitHub Actions) | x86-64, Linux | 3.12 | 76 of 76 gated agree; the 9 at-risk recalls are reported, one off by 6.7e-4 | 2.2e-4 |
+| Laptop (M1 Air, 8 cores): the record | macOS, arm64 | 3.12.9 | 383 | — |
+| Compute box (M4, 12 cores; the job held to 2) | macOS, arm64 | 3.12.3 | 383 of 383 agree | **0.0** |
+| CI runner (GitHub Actions) | Linux, x86-64 | 3.12.16 | 268 of 268 agree; 115 platform-dependent numbers reported | within 5e-4 |
 
-**On ARM it is bit-exact.** The laptop and the M4 differ in chip, core count
-and Python patch version, yet every recorded number matches to the last
-stored digit.
+**On the same platform it is bit-exact.** The laptop and the M4 differ in chip,
+core count, thread count, macOS version and Python patch version, yet all 383
+numbers match to the last stored digit, as all 85 did for `v0.9.0`.
 
-**On x86-64 one number moved:** the random forest's at-risk recall, by
-+6.7e-4. Everything continuous held: every AUC, SD, average precision and
-Brier score, and every paired interval and verdict. The cause is how the
-forest gets built, not how it predicts:
+**On Linux x86-64, two kinds of number move, and no conclusion does.**
+
+*Thresholded counts.* For `v0.9.0`, the random forest's at-risk recall moved by
++6.7e-4 while everything continuous held. The cause is how the forest gets
+built, not how it predicts:
 
 - Tree construction picks the best split by comparing impurity
   improvements. When two candidate splits nearly tie, the different rounding
@@ -170,33 +173,53 @@ forest gets built, not how it predicts:
   three flips.
 
 AUC barely notices, because it depends on rank order, not on which side of a
-cut a score lands. So **thresholded counts are gated on the architecture the
-record was made on**, where they are bit-exact, and **reported elsewhere**.
-Every conclusion the project draws rests on the continuous numbers, and those
-are gated everywhere. To make the record on x86-64 instead, re-record there
-with `--write`.
+cut a score lands.
 
-Under this rule the x86-64 run gates 76 numbers, since all nine at-risk recalls
-move from gated to reported. All 76 agree, the largest difference being 2.2e-4,
-within the 5e-4 tolerance. That is the same tree-construction effect showing up
-faintly in the forest's continuous metrics.
+*XGBoost.* For `v1.0.0`, XGBoost's numbers moved past the tolerance: in the
+model comparison its AUC by −6.0e-4 and its SD by −6.9e-4, and under the
+paper's protocol its average precision by up to 2.1e-3 and that number's SD by
+up to 2.5e-3 (its accuracy, a thresholded count, by up to 6.7e-3). Every other
+model held, LightGBM and MaskMLP included. XGBoost does not give the same
+model on every platform when it subsamples rows or columns, as users have
+reported across operating systems
+([XGBoost forum](https://discuss.xgboost.ai/t/colsample-by-tree-leads-to-not-reproducible-model-across-machines-mac-os-windows/1709)),
+and its spec subsamples both (`subsample` and `colsample_bytree` are 0.8).
+LightGBM draws its subsamples with its own generator. Boosting then carries
+any early difference forward, because each tree fits the errors of the trees
+before it. XGBoost's verdict held: it is within noise of logistic regression
+on both platforms.
+
+So **thresholded counts and every XGBoost number are gated on the platform the
+record was made on** (the same OS and CPU), where they are bit-exact, and
+**reported elsewhere**. Every other number, every verdict and every list is
+gated everywhere, and every conclusion the project draws rests on those. To
+make the record on another platform instead, re-record there with `--write`.
+
+Under this rule the Linux run gates 268 numbers and reports 115: the 100
+thresholded counts and XGBoost's 15 other numbers. All 268 agree within the
+5e-4 tolerance.
 
 ## 6. How long it takes
 
-From a fresh clone, uv's package cache already warm:
+From a fresh clone on the M4 (12 cores; the job held to 2), uv's package cache
+already warm:
 
-| Step | Laptop (M1, 8 cores) | M4 (12 cores) |
-|---|---|---|
-| `make install` | 3 s | 1 s |
-| `make data` | under 1 s | 1 s |
-| `make release-check` (lint, 260 tests, checksums, label rule, README check, reproduction) | 414 s | 230 s |
-| `make all` | **331 s** | **202 s** |
-| &nbsp;&nbsp;check · eda · baseline | 6 · 6 · 8 s | 1 · 2 · 2 s |
-| &nbsp;&nbsp;cv (9 models, 5 repeats) | 87 s | 64 s |
-| &nbsp;&nbsp;impute · calibrate · school | 30 · 7 · 24 s | 18 · 3 · 13 s |
-| &nbsp;&nbsp;importance (logistic + random forest) | 140 s | 96 s |
-| &nbsp;&nbsp;model (train, save, verify) | 23 s | 3 s |
+| Step | Time |
+|---|---|
+| `make install` | 1 s |
+| `make data` | 1 s |
+| `make release-check` (lint, the test suite, checksums, label rule, README and report checks, reproduction) | 661 s |
+| `make all` | **615 s** |
+| &nbsp;&nbsp;check · eda · baseline · raw-features | 1 · 1 · 1 · 1 s |
+| &nbsp;&nbsp;cv (14 models, 5 repeats) | 61 s |
+| &nbsp;&nbsp;maskmlp (three variants, 10 repeats) · gain-regression | 63 · 7 s |
+| &nbsp;&nbsp;impute · importance · explain | 10 · 56 · 10 s |
+| &nbsp;&nbsp;calibrate · school | 2 · 7 s |
+| &nbsp;&nbsp;paper-replication (five models, two tasks, two splits) | 128 s |
+| &nbsp;&nbsp;model-card (fairness, a 10-repeat bundle, the card) | 267 s |
 
-`make all` regenerates all seven reports in `reports/`, seven figures, and the
-saved model. The reproduction step on its own took 108 s on the M4 and about
-3 minutes on a GitHub Actions runner.
+`make all` regenerates the 13 reports and 4 tables in `reports/`, eight
+figures, the saved model and the model card. The M4's model card matched the
+committed one apart from its provenance line (commit and timestamp). The
+reproduction step on its own took about 9 minutes on the M4, about 20 on the
+laptop, and 27 on a GitHub Actions runner.

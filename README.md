@@ -208,15 +208,15 @@ calibrated ranking model and Streamlit support queue through fairness analysis,
 the generated [model card](docs/model_card.md), and the generated
 [final report](docs/final_report.md).
 
-Everything here is reproducible from a fresh clone: dependencies are locked,
-the data is pinned to a commit and verified by sha256, every seed is audited
-by tests, and `make report` re-derives the headline record before writing the
-final report. CI runs the reproduction gate on Linux; the project was also
-checked on the Mac laptop and compute box. Details in
-**[docs/reproducibility.md](docs/reproducibility.md)**.
-
-The repository is ready for the `v1.0.0` release process: run
-`make release-check`, then follow [RELEASING.md](RELEASING.md).
+Released as **`v1.0.0`**. Every number the final report quotes is gated:
+`make reproduce` re-derives all 383 recorded values from the pinned data and
+fails if one moves (on another OS or CPU, thresholded counts and XGBoost's
+numbers are reported instead; F16). Dependencies are locked, the data is pinned to a commit
+and verified by sha256, and every seed is audited by tests. The record was made
+on the Mac laptop, a fresh clone on the M4 compute box reproduced all 383
+bit-exactly, and CI re-runs the gate on Linux x86-64. Details in
+**[docs/reproducibility.md](docs/reproducibility.md)**; the release steps are
+in [RELEASING.md](RELEASING.md).
 
 ## Data and licence
 

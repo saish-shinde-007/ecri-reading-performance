@@ -1,6 +1,7 @@
 # Plan
 
-39 tickets. **100% shipped**: phase 1, phase 2a, and every phase-2b ticket.
+39 tickets. **100% shipped and released as `v1.0.0`**: phase 1, phase 2a, and
+every phase-2b ticket.
 The final 40% was split 30% Sarvesh / 10% us, weighted by effort rather than
 ticket count.
 
@@ -9,7 +10,7 @@ ticket count.
 | Phase 1 — foundation | T01–T18 | 40% | ✅ shipped |
 | Phase 2a — evaluation and models | T19–T26 | 20% | ✅ shipped (PR) |
 | Phase 2b — **Sarvesh** | T29–T38 (issues #2–#11) | 30% | ✅ shipped |
-| Phase 2b — **us** | T27, T28, T39 | 10% | ✅ shipped (tag `v0.9.0`) |
+| Phase 2b — **us** | T27, T28, T39 | 10% | ✅ shipped (tags `v0.9.0`, `v1.0.0`) |
 
 Each ticket is one commit (or one small PR) with a definition of done, so
 "finished" is a check rather than an opinion.
@@ -116,9 +117,11 @@ k students in score order.
 
 #### T39 · Reproducibility pass and release — 4% · ✅ shipped
 
-Shipped as `v0.9.0`. T38 now supplies the final reproducible report, so a
-`v1.0.0` release can be cut with `make release-check` plus a tag
-([RELEASING.md](RELEASING.md)).
+Shipped as `v0.9.0` (85 gated numbers) and released as `v1.0.0`. For
+`v1.0.0` the gate grew to 383 numbers, every result the final report quotes,
+and a fresh clone on the M4 reproduced all of them bit-exactly. On Linux
+x86-64, XGBoost's numbers proved platform-dependent and are now gated like
+thresholded counts (F16). Release steps: [RELEASING.md](RELEASING.md).
 
 Lockfile, seed audit, `make all` from a clean clone on both the laptop and the
 M4, documented runtimes, tagged `v1.0`.

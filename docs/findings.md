@@ -526,7 +526,7 @@ What this means for the product:
 - **Extending it to all students is a data question, not a modelling one**: it
   needs a baseline measure every student actually has.
 
-## F16 — The results reproduce bit-exactly on ARM; on x86-64 one count moves by three students
+## F16 — The results reproduce bit-exactly on the same platform; on another, only counts and XGBoost move
 
 T39 re-derived 85 headline numbers from fresh clones — the label rule (F1),
 the nine-model comparison with every interval and verdict at 10 repeats (F8),
@@ -550,7 +550,19 @@ thresholded count does, slightly, which is one more reason the product ranks
 students instead of flagging them (F11). A student whose score sits within a
 tree's worth of a fixed cut is not meaningfully on either side of it. The
 reproduction gate checks thresholded counts strictly on the recording
-architecture and reports them elsewhere (docs/reproducibility.md §5).
+platform and reports them elsewhere (docs/reproducibility.md §5).
+
+**v1.0.0.** The record grew from 85 to 383 numbers to cover every phase-2b
+result (T29–T35). It was re-made on the laptop, and all 85 earlier numbers
+came out bit-identical. A fresh clone on the M4 reproduced all 383 exactly.
+On Linux x86-64 a second kind of number moved: everything from XGBoost, by
+6e-4 in AUC and up to 2.1e-3 in paper-protocol average precision. XGBoost's
+row and column subsampling does not give the same model on every platform,
+and boosting carries an early difference through every later tree; LightGBM
+and the other twelve models held. XGBoost's verdict did not move: it is within
+noise of logistic regression on both platforms. Its numbers are now gated like
+thresholded counts, on the recording platform only, so the conclusion stands:
+no finding depends on where it was run.
 
 ## F17 — The two "dropped" assessments were never measured at baseline
 

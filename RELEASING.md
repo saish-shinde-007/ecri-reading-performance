@@ -9,10 +9,10 @@ deciding that it is time.
 | Tag | Meaning |
 |---|---|
 | `v0.9.0` | Our tickets complete (T01–T28, T39): the pipeline, the evaluation, the model and its ranking contract, and this reproducibility gate. 70% of the plan. |
-| `v1.0.0` | All 39 tickets complete, including Sarvesh's T29–T38 (issues #2–#11). |
+| `v1.0.0` | All 39 tickets complete, including Sarvesh's T29–T38 (issues #2–#11) and the fixes from their audit. The gate records 383 numbers: every one the final report quotes. |
 
-`v1.0.0` waits for the final report (T38), because the release is meant to
-certify the numbers that report quotes.
+`v1.0.0` waited for the final report (T38), because the release certifies the
+numbers that report quotes.
 
 ## Cutting a release
 

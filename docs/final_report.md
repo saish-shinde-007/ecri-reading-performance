@@ -202,7 +202,9 @@ make data       # fetch and checksum the pinned data
 make report     # reproduce the record, then regenerate this report
 ```
 
-`make report` fails if any recorded continuous result moves by more than
+`make report` fails if a recorded result moves by more than
 0.0005, if a paired-comparison verdict changes, or if the
-data/configuration does not match. The exact environment, seed audit, and
-cross-architecture policy are documented in [reproducibility.md](reproducibility.md).
+data/configuration does not match. On another OS or CPU, thresholded counts and
+XGBoost's numbers are reported rather than gated (F16 in
+[findings.md](findings.md)). The exact environment, seed audit, and
+cross-platform policy are documented in [reproducibility.md](reproducibility.md).
