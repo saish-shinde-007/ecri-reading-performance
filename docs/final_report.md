@@ -19,7 +19,7 @@ measurements before fitting or ranking.
 
 ## Evaluation
 
-We compared 9 models with 5-fold
+We compared 14 models with 5-fold
 school-disjoint cross-validation, repeated 10 times
 with seed `20260101`. ROC-AUC is pooled from held-out predictions for each
 repeat. Each comparison against logistic regression uses a paired
@@ -29,8 +29,13 @@ student bootstrap with held-out folds fixed (4,000 resamples).
 |---|---:|---:|---:|---|
 | **Logistic regression** | **0.662 ± 0.008** | 0.661 | 0.231 | — |
 | Random forest | 0.652 ± 0.005 | 0.639 | 0.233 | −0.008 [−0.038, +0.022] · within noise |
+| XGBoost | 0.648 ± 0.004 | 0.649 | 0.244 | −0.007 [−0.037, +0.024] · within noise |
 | Hist gradient boosting | 0.644 ± 0.008 | 0.650 | 0.242 | −0.006 [−0.037, +0.025] · within noise |
 | Hist GB, native NaN | 0.641 ± 0.010 | 0.641 | 0.244 | −0.009 [−0.039, +0.022] · within noise |
+| MaskMLP network, no pre-training | 0.635 ± 0.012 | 0.629 | 0.239 | −0.015 [−0.033, +0.004] · within noise |
+| LightGBM | 0.634 ± 0.008 | 0.637 | 0.264 | −0.018 [−0.050, +0.015] · within noise |
+| MaskMLP, masked cells | 0.622 ± 0.011 | 0.620 | 0.241 | −0.021 [−0.038, −0.002] · worse |
+| MaskMLP, masked blocks | 0.622 ± 0.014 | 0.618 | 0.241 | −0.026 [−0.043, −0.006] · worse |
 | MLP (32-16) | 0.620 ± 0.026 | 0.622 | 0.238 | −0.004 [−0.024, +0.017] · within noise |
 | Decision tree, depth 3 | 0.600 ± 0.014 | 0.603 | 0.248 | −0.048 [−0.084, −0.012] · worse |
 | Logistic, baseline score only | 0.593 ± 0.002 | 0.575 | 0.241 | −0.072 [−0.108, −0.036] · worse |
@@ -39,19 +44,143 @@ student bootstrap with held-out folds fixed (4,000 resamples).
 
 ## Decision
 
-**Logistic regression is the model to ship.** Its recorded ROC-AUC is
-**0.662 ± 0.008**.
-No flexible alternative beats it: random forest, both histogram-gradient
-boosting variants, and the MLP all have paired intervals that include zero.
-The simpler baseline-score-only logistic model and the decision tree are
-decisively worse. The useful product is therefore a ranked review queue under
-a stated support budget, rather than an automatic yes/no flag.
+**Logistic regression is the model to ship.** Its recorded ROC-AUC is **0.662 ± 0.008**. Within noise of it: Random forest; XGBoost; Hist gradient boosting; Hist GB, native NaN; MaskMLP network, no pre-training; LightGBM; and MLP (32-16). Decisively worse: MaskMLP, masked cells; MaskMLP, masked blocks; Decision tree, depth 3; Logistic, baseline score only; Stratified guess; and Majority class. With no flexible model ahead, the simplest one stays: the useful product is a ranked review queue under a stated support budget, rather than an automatic yes/no flag.
 
 The deployable logistic sidecar was evaluated at
 **0.663 ± 0.011** over
 5 repeated school-split runs. It is calibrated
 for ranking, but no group-level metric is a confidence interval for an
 individual reader.
+
+## What the extensions found
+
+Every result below uses the same data, seed and fold plan as the table above,
+and is re-derived by the reproduction gate.
+
+### Boosting (T29)
+
+XGBoost 0.648 ± 0.004 (−0.007 [−0.037, +0.024], within noise) and LightGBM 0.634 ± 0.008 (−0.018 [−0.050, +0.015], within noise). Two more flexible models, no gain over logistic regression.
+
+### The paper's MaskMLP (T32)
+
+The paper's masked-input pre-training, its block-masking variant, and the same
+network trained without pre-training (the ablation that isolates what
+pre-training adds):
+
+| Variant | ROC-AUC | vs logistic, 95% CI | vs no pre-training, 95% CI |
+|---|---:|---|---|
+| MaskMLP, masked cells | 0.622 ± 0.011 | −0.021 [−0.038, −0.002] · worse | −0.006 [−0.013, +0.002] · within noise |
+| MaskMLP, masked blocks | 0.622 ± 0.014 | −0.026 [−0.043, −0.006] · worse | −0.011 [−0.020, −0.002] · worse |
+| MaskMLP network, no pre-training | 0.635 ± 0.012 | −0.015 [−0.033, +0.004] · within noise | — |
+
+Pre-training collapses. The objective has no negative pairs, so mapping every student to one embedding direction minimises it: fitted once on every labelled student, the cosine loss fell from 0.632 to 0.0007 (MaskMLP, masked cells) and 0.608 to 0.0008 (MaskMLP, masked blocks), and the mean cosine between different students' embeddings reached 1.000 and 0.998. Fine-tuning then has to undo that. The block variant learned its blocks from the training rows' co-missingness: {`NWFcls`, `NWFwrc`, `ORFwc`}; {`grp_rate`, `rcmistot`, `gnrl_fid`}; {`TKPctCrct`, `Tier2MinRd`, `TYearsTeaching`}; {`LEP`, `SpEd`}.
+
+### Regression on the raw gain (T30)
+
+The label throws away how far each student lands from the cut, so a ridge
+regressor predicts the gain itself and students are ranked by the prediction:
+
+| Model | ROC-AUC | Average precision | Accuracy at the cut |
+|---|---:|---:|---:|
+| Direct classification (logistic) | 0.662 ± 0.008 | 0.661 | 0.619 |
+| Ridge on the raw gain | 0.666 ± 0.005 | 0.657 | 0.630 |
+
+Ridge − logistic: **+0.003 [−0.010, +0.016]**, within noise. The regressor's out-of-fold fit is RMSE 8.35 ± 0.06, MAE 6.56 ± 0.05 and R² 0.115 ± 0.012. Ranking by the predicted gain (label = gain ≥ 27) recovers no more than the classifier does.
+
+### Richer baseline features (T31)
+
+The raw file's two assessments that the analysis table drops were never
+measured at baseline. Students with a recorded value:
+
+| Time point | `SAwsS` | `SArcS` |
+|---|---:|---:|
+| t=0 | 0 | 0 |
+| t=0.5 | 0 | 0 |
+| t=1 | 6,112 | 6,102 |
+| t=2 | 3,277 | 3,272 |
+
+Both appear only at outcome time, so they can never be model inputs; there is nothing to add.
+
+### Explanations (T33)
+
+SHAP and held-out permutation importance agree with Spearman **ρ = 0.809**. Top five under SHAP: `RMwidRS`, `RMwdaRS`, `Tier2MinRd`, `NWFwrc`, `Tx`; under permutation: `RMwidRS`, `RMwdaRS`, `Tier2MinRd`, `SAsrS`, `NWFwrc`. The largest rank shifts:
+
+- `grp_rate`: SHAP rank 8, permutation rank 17 (higher under SHAP; its permutation drop is within noise of zero)
+- `SpEd`: SHAP rank 15, permutation rank 6 (higher under permutation)
+- `Tier`: SHAP rank 21, permutation rank 14 (higher under permutation; its permutation drop is within noise of zero)
+- `rcmistot`: SHAP rank 17, permutation rank 11 (higher under permutation; its permutation drop is within noise of zero)
+- `ORFwc`: SHAP rank 13, permutation rank 18 (higher under SHAP; its permutation drop is within noise of zero)
+
+Permutation drops within noise of zero: `Tier2MinRd`, `Tier2_N`, `Tx`, `gnrl_fid`, `TKPctCrct`, `rcmistot`, `LEP`, `SAtoS`, `Tier`, `Age1b`, `Cohort`, `grp_rate`, `ORFwc`, `Gender`, `NWFcls`, `SAwrS`, `TYearsTeaching`. A shift onto one of these is not evidence either way.
+
+### Fairness slices (T34)
+
+Out-of-fold scores of the reference model, each group against the rest of the
+cohort (4,000 bootstrap resamples):
+
+| Slice | Group | n | ROC-AUC | AUC gap vs rest, 95% CI | At-risk recall | Recall gap vs rest, 95% CI |
+|---|---|---:|---:|---|---:|---|
+| Limited English proficiency | 1 | 192 | 0.697 | +0.041 [−0.044, +0.123] · within noise | 0.692 | +0.170 [+0.066, +0.275] · clears noise |
+| Limited English proficiency | 0 | 751 | 0.656 | −0.038 [−0.119, +0.049] · within noise | 0.523 | −0.162 [−0.266, −0.056] · clears noise |
+| Special education | 0 | 871 | 0.661 | +0.026 [−0.103, +0.160] · within noise | 0.535 | −0.252 [−0.372, −0.118] · clears noise |
+| Special education | 1 | 71 | 0.634 | −0.026 [−0.171, +0.107] · within noise | 0.804 | +0.271 [+0.142, +0.391] · clears noise |
+| Gender | 1 | 495 | 0.672 | +0.012 [−0.057, +0.080] · within noise | 0.567 | +0.010 [−0.080, +0.103] · within noise |
+| Gender | 0 | 451 | 0.659 | −0.012 [−0.082, +0.058] · within noise | 0.556 | −0.010 [−0.102, +0.084] · within noise |
+| ECRI intervention | 1 | 429 | 0.656 | −0.002 [−0.072, +0.067] · within noise | 0.459 | −0.174 [−0.268, −0.080] · clears noise |
+| ECRI intervention | 0 | 517 | 0.658 | +0.002 [−0.066, +0.072] · within noise | 0.633 | +0.174 [+0.080, +0.268] · clears noise |
+| School free-lunch tercile | low | 316 | 0.712 | +0.067 [−0.006, +0.138] · within noise | 0.647 | +0.121 [+0.020, +0.219] · clears noise |
+| School free-lunch tercile | middle | 315 | 0.661 | −0.009 [−0.085, +0.063] · within noise | 0.617 | +0.084 [−0.015, +0.178] · within noise |
+| School free-lunch tercile | high | 315 | 0.647 | −0.040 [−0.111, +0.037] · within noise | 0.438 | −0.193 [−0.286, −0.098] · clears noise |
+
+Gaps that clear their bootstrap interval: LEP=1 (at-risk recall), LEP=0 (at-risk recall), SpEd=0 (at-risk recall), SpEd=1 (at-risk recall), Tx=1 (at-risk recall), Tx=0 (at-risk recall), FreeLunchTercile=low (at-risk recall), FreeLunchTercile=high (at-risk recall).
+
+At-risk recall is a thresholded count (at 0.5), so it moves in steps; the
+model card states the cost ratio behind any threshold, and the ranked queue
+does not use one.
+
+### The paper's own protocol (T35)
+
+The paper's 16 inputs, its missing-value handling, its two split settings and
+its two metrics (accuracy and precision-recall area), for every model in its
+Table 1 baseline set, over 10 repeats:
+
+| Task | Split | Model | Paper accuracy | Ours | Paper PR-AUC | Ours |
+|---|---|---|---:|---:|---:|---:|
+| Word Identification | school | Logistic regression | 0.6119 | 0.6206 ± 0.0082 | 0.6121 | 0.6529 ± 0.0073 |
+| Word Identification | school | XGBoost | 0.6503 | 0.5985 ± 0.0111 | 0.6515 | 0.6429 ± 0.0073 |
+| Word Identification | school | LightGBM | 0.6651 | 0.5910 ± 0.0100 | 0.6653 | 0.6320 ± 0.0130 |
+| Word Identification | school | MLP (Zeros) | 0.6725 | 0.6145 ± 0.0105 | 0.6670 | 0.6355 ± 0.0126 |
+| Word Identification | school | MaskMLP | 0.6726 | 0.5977 ± 0.0124 | 0.6693 | 0.6247 ± 0.0151 |
+| Word Identification | student | Logistic regression | 0.6207 | 0.6270 ± 0.0054 | 0.6201 | 0.6616 ± 0.0091 |
+| Word Identification | student | XGBoost | 0.6607 | 0.6197 ± 0.0071 | 0.6603 | 0.6873 ± 0.0081 |
+| Word Identification | student | LightGBM | 0.6711 | 0.6142 ± 0.0077 | 0.6702 | 0.6768 ± 0.0089 |
+| Word Identification | student | MLP (Zeros) | 0.6756 | 0.6008 ± 0.0152 | 0.6745 | 0.6435 ± 0.0158 |
+| Word Identification | student | MaskMLP | 0.6919 | 0.6141 ± 0.0141 | 0.6899 | 0.6442 ± 0.0125 |
+| Word Attack | school | Logistic regression | 0.5923 | 0.5899 ± 0.0110 | 0.5591 | 0.6532 ± 0.0110 |
+| Word Attack | school | XGBoost | 0.6090 | 0.5981 ± 0.0098 | 0.5817 | 0.6720 ± 0.0107 |
+| Word Attack | school | LightGBM | 0.6223 | 0.5837 ± 0.0121 | 0.5593 | 0.6694 ± 0.0093 |
+| Word Attack | school | MLP (Zeros) | 0.6535 | 0.5794 ± 0.0103 | 0.6303 | 0.6494 ± 0.0102 |
+| Word Attack | school | MaskMLP | 0.6697 | 0.5715 ± 0.0151 | 0.6545 | 0.6404 ± 0.0111 |
+| Word Attack | student | Logistic regression | 0.6281 | 0.6073 ± 0.0051 | 0.5666 | 0.6712 ± 0.0084 |
+| Word Attack | student | XGBoost | 0.6119 | 0.6073 ± 0.0079 | 0.5743 | 0.6856 ± 0.0099 |
+| Word Attack | student | LightGBM | 0.6385 | 0.6042 ± 0.0082 | 0.5763 | 0.6875 ± 0.0127 |
+| Word Attack | student | MLP (Zeros) | 0.6756 | 0.5996 ± 0.0121 | 0.6368 | 0.6728 ± 0.0119 |
+| Word Attack | student | MaskMLP | 0.6741 | 0.5913 ± 0.0125 | 0.6485 | 0.6591 ± 0.0078 |
+
+The free-lunch re-test (F13) under the same protocol:
+
+| Task | Split | PR-AUC with free lunch − without, 95% CI |
+|---|---|---|
+| Word Identification | school | +0.014 [−0.003, +0.031] · within noise |
+| Word Identification | student | +0.012 [−0.003, +0.027] · within noise |
+| Word Attack | school | +0.009 [−0.004, +0.023] · within noise |
+| Word Attack | student | +0.010 [−0.004, +0.022] · within noise |
+
+The paper reports one five-fold aggregate with no fold assignment, seed or
+interval, so no single gap can be uniquely explained; the SD shows only how
+much this implementation moves between legal fold draws. The documented
+differences are the released table's labelled population (F6), train-only
+scaling, and pre-training on each training fold rather than on every sample.
 
 ## Scope and limits
 
@@ -73,7 +202,9 @@ make data       # fetch and checksum the pinned data
 make report     # reproduce the record, then regenerate this report
 ```
 
-`make report` fails if any recorded continuous result moves by more than
+`make report` fails if a recorded result moves by more than
 0.0005, if a paired-comparison verdict changes, or if the
-data/configuration does not match. The exact environment, seed audit, and
-cross-architecture policy are documented in [reproducibility.md](reproducibility.md).
+data/configuration does not match. On another OS or CPU, thresholded counts and
+XGBoost's numbers are reported rather than gated (F16 in
+[findings.md](findings.md)). The exact environment, seed audit, and
+cross-platform policy are documented in [reproducibility.md](reproducibility.md).

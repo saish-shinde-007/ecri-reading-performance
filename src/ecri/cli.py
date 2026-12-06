@@ -1,4 +1,4 @@
-"""Command line entry point: `ecri {synth,eda,baseline,check}`."""
+"""ECRI early-reading analysis: one subcommand per step, from `check` to `report`."""
 
 from __future__ import annotations
 
@@ -47,9 +47,7 @@ def cmd_synth(config: Config, args: argparse.Namespace) -> int:
         # the target's own measure. Everyone else is out of scope (F15).
         key = schema.BASELINE_OF_TARGET[config.target]
         in_scope = frame[frame[key].notna()]
-        columns = [schema.STUDENT_ID] + [
-            c for c in schema.FEATURES if c in frame.columns and frame[c].notna().any()
-        ]
+        columns = [schema.STUDENT_ID] + [c for c in schema.FEATURES if c in frame.columns]
         out = paths.INTERIM / "synthetic_rank_input.csv"
         in_scope[columns].to_csv(out, index=False)
         print(
@@ -163,64 +161,51 @@ def _prepared(config: Config) -> tuple[pd.DataFrame, loader.Dataset]:
     frame, report = clean.prepare(
         dataset.frame, config.target, max_missing_rate=config.max_missing_rate
     )
-    frame, added = loader.join_raw_baseline_features(frame)
-    if added:
-        print(f"joined raw baseline features: {', '.join(added)}")
     print(report.summary())
     return frame, dataset
 
 
 def cmd_raw_features(config: Config, args: argparse.Namespace) -> int:
-    """Measure the two safe t=0 raw-file features against the current set."""
-    dataset = _load(config, allow_synthetic=False)
-    frame, report = clean.prepare(
-        dataset.frame, config.target, max_missing_rate=config.max_missing_rate
-    )
+    """When the raw file's two extra assessments were measured (T31, F17)."""
     if not paths.LONGITUDINAL_CSV.is_file():
-        raise FileNotFoundError(f"{paths.LONGITUDINAL_CSV} not found; run `make data`")
+        print(f"{paths.rel(paths.LONGITUDINAL_CSV)} not found; run `make data`", file=sys.stderr)
+        return 2
     raw = pd.read_csv(paths.LONGITUDINAL_CSV)
-    results, _ = evaluate.compare_raw_baseline_features(
-        frame,
-        raw,
-        config.target,
-        base=args.base,
-        strategy=config.split.strategy,
-        n_folds=config.split.n_folds,
-        repeats=args.repeats,
-        seed=config.seed,
+    table = loader.raw_assessment_availability(raw)
+    at_baseline = int(table.loc["t=0", list(loader.RAW_ONLY_ASSESSMENTS)].sum())
+    verdict = (
+        "Neither was measured at t=0, so there is nothing to join: a t=0 join adds two "
+        "empty columns. Both appear only at t=1 and later, which is outcome time, so "
+        "they can never be model inputs."
+        if at_baseline == 0
+        else f"{at_baseline} t=0 values exist; re-open T31."
     )
-    table = evaluate.results_table(results)
-    print(report.summary())
-    print(f"\n{table.round(3).to_string()}")
-    comparisons = evaluate.compare_to_reference(
-        results, "current_features", n_boot=args.bootstrap, seed=config.seed
-    )
-    for comparison in comparisons:
-        print(f"  {comparison.summary()}")
+    print("students with a recorded value, by raw-file time point:")
+    print(table.to_string())
+    print(verdict)
     paths.ensure_dirs()
     out = paths.REPORTS / "raw_features.md"
     out.write_text(
-        f"# Raw baseline features\n\nSource: **{dataset.source}** data. "
-        f"Estimator: `{args.base}`. Target: `{config.target}`. "
-        f"{config.split.n_folds} folds x {args.repeats} repeats, "
-        f"`{config.split.strategy}`-split.\n\n"
-        + to_markdown(table.round(3))
-        + "\n\n## Paired against `current_features`\n\n"
-        + "\n".join(f"- {c.summary()}" for c in comparisons)
-        + "\n"
+        "# Raw-file assessments missing from the analysis table\n\n"
+        f"`{paths.LONGITUDINAL_CSV.name}` has two assessments the analysis table drops: "
+        "`SAwsS` (Stanford word study) and `SArcS` (Stanford reading comprehension). "
+        "Students with a recorded value at each time point:\n\n"
+        + to_markdown(table)
+        + f"\n\n{verdict}\n"
     )
     print(f"wrote {paths.rel(out)}")
     return 0
 
 
 def cmd_maskmlp(config: Config, args: argparse.Namespace) -> int:
-    """Compare MaskMLP variants with the plain MLP and logistic regression."""
+    """MaskMLP against logistic, the plain MLP, and its own no-pre-training ablation."""
+    from . import maskmlp_study
+
     frame, dataset = _prepared(config)
-    names = ["logistic", "mlp", "masked_mlp", "masked_mlp_blocks"]
     results, _ = evaluate.run_models(
         frame,
         config.target,
-        names,
+        list(maskmlp_study.NAMES),
         strategy=config.split.strategy,
         n_folds=config.split.n_folds,
         repeats=args.repeats,
@@ -228,11 +213,26 @@ def cmd_maskmlp(config: Config, args: argparse.Namespace) -> int:
     )
     table = evaluate.results_table(results)
     print(f"\n{table.round(3).to_string()}")
-    comparisons = evaluate.compare_to_reference(
+    versus_logistic = evaluate.compare_to_reference(
         results, "logistic", n_boot=args.bootstrap, seed=config.seed
     )
-    for comparison in comparisons:
+    effects = maskmlp_study.pretraining_effects(results, n_boot=args.bootstrap, seed=config.seed)
+    found = maskmlp_study.diagnostics(frame, config.target, seed=config.seed)
+    for comparison in [*versus_logistic, *effects.values()]:
         print(f"  {comparison.summary()}")
+    diagnostic_lines = [
+        f"- `{name}`: cosine loss {d['pretrain_loss_first']:.3f} → "
+        f"{d['pretrain_loss_last']:.4f}; mean cosine between different students' "
+        f"embeddings after pre-training **{d['pair_cosine']:.3f}**"
+        + (
+            "; co-missing blocks: "
+            + ", ".join("{" + ", ".join(f"`{c}`" for c in b) + "}" for b in d["blocks"])
+            if d["blocks"]
+            else ""
+        )
+        for name, d in found.items()
+    ]
+    print("\n".join(diagnostic_lines))
     paths.ensure_dirs()
     out = paths.REPORTS / "maskmlp.md"
     out.write_text(
@@ -241,61 +241,79 @@ def cmd_maskmlp(config: Config, args: argparse.Namespace) -> int:
         f"`{config.split.strategy}`-split.\n\n"
         + to_markdown(table.round(3))
         + "\n\n## Paired against `logistic`\n\n"
-        + "\n".join(f"- {c.summary()}" for c in comparisons)
+        + "\n".join(f"- {c.summary()}" for c in versus_logistic)
+        + "\n\n## What pre-training adds (against the same network without it)\n\n"
+        + "\n".join(f"- {c.summary()}" for c in effects.values())
+        + "\n\n## Pre-training on every labelled student, once\n\n"
+        + "\n".join(diagnostic_lines)
         + "\n"
     )
     print(f"wrote {paths.rel(out)}")
     return 0
 
 
+def _verdict(low: float, high: float, better: str, worse: str) -> str:
+    if low > 0:
+        return f"{better} clears noise"
+    if high < 0:
+        return f"{worse} clears noise"
+    return "within noise"
+
+
 def cmd_gain_regression(config: Config, args: argparse.Namespace) -> int:
-    """Predict raw t=0 to t=1 gain, then threshold the prediction."""
+    """Predict the raw t=0 to t=1 gain and rank by it, against the classifier."""
     frame, dataset = _prepared(config)
     if not paths.LONGITUDINAL_CSV.is_file():
-        raise FileNotFoundError(f"{paths.LONGITUDINAL_CSV} not found; run `make data`")
+        print(f"{paths.rel(paths.LONGITUDINAL_CSV)} not found; run `make data`", file=sys.stderr)
+        return 2
     raw = pd.read_csv(paths.LONGITUDINAL_CSV)
+    measure = schema.BASELINE_OF_TARGET[config.target]
     X, _, _ = split.features_and_target(frame, config.target)
-    gain = gain_regression.load_gain_target(frame, paths.LONGITUDINAL_CSV)
-    gain_regression.assert_no_late_timepoint_leakage(X, raw)
+    gain_regression.assert_no_late_timepoint_leakage(X, frame[schema.STUDENT_ID], raw)
+    gain = gain_regression.build_gain_target(frame, raw, measure=measure)
     result = gain_regression.evaluate_gain_regression(
-        X,
+        frame,
         gain,
-        n_splits=config.split.n_folds,
-        n_repeats=args.repeats,
-        n_boot=args.bootstrap,
+        config.target,
+        strategy=config.split.strategy,
+        n_folds=config.split.n_folds,
+        repeats=args.repeats,
         seed=config.seed,
+        n_boot=args.bootstrap,
     )
-    print(
-        f"gain regression: RMSE {result.rmse_mean:.3f} ± {result.rmse_std:.3f}, "
-        f"MAE {result.mae_mean:.3f} ± {result.mae_std:.3f}, "
-        f"R² {result.r2_mean:.3f} ± {result.r2_std:.3f}"
+    delta, low, high = result.ridge_minus_logistic()
+    verdict = _verdict(low, high, "ridge", "logistic")
+    rows = []
+    for label, cv in (
+        ("Direct classification (logistic)", result.classifier),
+        ("Ridge on the gain, ranked by predicted gain", result.regressor),
+    ):
+        rows.append(
+            f"| {label} | {cv.mean():.3f} ± {cv.sd():.3f} | "
+            f"{cv.mean('average_precision'):.3f} | {cv.mean('accuracy'):.3f} |"
+        )
+    fit = (
+        f"RMSE {result.mean('rmse'):.2f} ± {result.sd('rmse'):.2f}, "
+        f"MAE {result.mean('mae'):.2f} ± {result.sd('mae'):.2f}, "
+        f"R² {result.mean('r2'):.3f} ± {result.sd('r2'):.3f}"
     )
-    print(
-        f"thresholded regression AUC {result.thresholded_roc_auc_mean:.3f} ± "
-        f"{result.thresholded_roc_auc_std:.3f}; direct classification "
-        f"{result.classifier_roc_auc_mean:.3f} ± {result.classifier_roc_auc_std:.3f}"
-    )
-    print(
-        f"paired thresholded-regression − classification AUC: "
-        f"{result.paired_auc_diff:+.3f} [{result.ci_low:+.3f}, {result.ci_high:+.3f}]"
-    )
+    delta = f"ΔAUC {delta:+.3f} [{low:+.3f}, {high:+.3f}] — {verdict}"
+    print(f"gain regression fit: {fit}")
+    print("\n".join(rows))
+    print(f"ridge − logistic: {delta}")
     paths.ensure_dirs()
     out = paths.REPORTS / "gain_regression.md"
     out.write_text(
-        f"# Raw gain regression\n\nSource: **{dataset.source}** data. Target gain: "
-        f"`RMwidRS@t1 - RMwidRS@t0`. {result.n_splits} folds x "
-        f"{result.n_repeats} repeats.\n\n"
-        "| Metric | Repeated-CV mean ± SD |\n|---|---:|\n"
-        f"| RMSE | {result.rmse_mean:.3f} ± {result.rmse_std:.3f} |\n"
-        f"| MAE | {result.mae_mean:.3f} ± {result.mae_std:.3f} |\n"
-        f"| R² | {result.r2_mean:.3f} ± {result.r2_std:.3f} |\n"
-        f"| Thresholded regression AUC | {result.thresholded_roc_auc_mean:.3f} ± "
-        f"{result.thresholded_roc_auc_std:.3f} |\n"
-        f"| Direct classification AUC | {result.classifier_roc_auc_mean:.3f} ± "
-        f"{result.classifier_roc_auc_std:.3f} |\n\n"
-        "The paired bootstrap interval for thresholded regression minus direct "
-        f"classification was **[{result.ci_low:+.3f}, {result.ci_high:+.3f}]** "
-        f"(Δ {result.paired_auc_diff:+.3f}).\n"
+        f"# Raw gain regression\n\nSource: **{dataset.source}** data. Target: the raw "
+        f"`{measure}` gain from t=0 to t=1, used as the target only; the label is "
+        f"gain ≥ {result.threshold:g}. {config.split.n_folds} folds x {args.repeats} repeats, "
+        f"`{config.split.strategy}`-split: the model comparison's own fold plan, so the "
+        "classifier row is the model-comparison logistic.\n\n"
+        "| Model | ROC-AUC | AP | Accuracy at the cut |\n|---|---|---|---|\n"
+        + "\n".join(rows)
+        + f"\n\nRegression fit, out of fold: {fit}.\n\n"
+        f"Paired bootstrap over students ({args.bootstrap:,} resamples), ridge − logistic: "
+        f"**{delta}**.\n"
     )
     print(f"wrote {paths.rel(out)}")
     return 0
@@ -304,16 +322,16 @@ def cmd_gain_regression(config: Config, args: argparse.Namespace) -> int:
 def _model_names(requested: str | None) -> list[str]:
     available = zoo.available_models()
     if not requested:
-        names = list(available)
+        names = list(zoo.BY_NAME)
     else:
         names = [n.strip() for n in requested.split(",") if n.strip()]
         unknown = [n for n in names if n not in zoo.BY_NAME]
         if unknown:
             raise SystemExit(f"unknown model(s): {unknown}; known: {sorted(zoo.BY_NAME)}")
-        skipped = [n for n in names if n not in available]
-        if skipped:
-            print(f"  skipping (optional package absent): {', '.join(skipped)}")
-        names = [n for n in names if n in available]
+    skipped = [n for n in names if n not in available]
+    if skipped:
+        print(zoo.unavailable_note(skipped))
+    names = [n for n in names if n in available]
     if not names:
         raise SystemExit("no models available to run")
     return names
@@ -497,24 +515,12 @@ def cmd_explain(config: Config, args: argparse.Namespace) -> int:  # pragma: no 
         repeats=args.repeats,
         seed=config.seed,
     )
-    rho = shap_explain.spearman_with_permutation(result.summary, permutation.table)
-    shared = result.summary.index.intersection(permutation.table.index)
-    shap_rank_map = {feature: rank + 1 for rank, feature in enumerate(result.summary.index)}
-    perm_rank_map = {feature: rank + 1 for rank, feature in enumerate(permutation.table.index)}
-    shifts = sorted(
-        (
-            abs(shap_rank_map[feature] - perm_rank_map[feature]),
-            feature,
-            shap_rank_map[feature],
-            perm_rank_map[feature],
-        )
-        for feature in shared
-    )
-    shifts = shifts[-5:][::-1]
+    agreement = shap_explain.compare_with_permutation(result.summary, permutation.table)
+    rho = agreement["spearman_rho"]
     shift_lines = "\n".join(
-        f"- `{feature}`: SHAP rank {shap_rank}, permutation rank {perm_rank}"
-        for _, feature, shap_rank, perm_rank in shifts
+        f"- {shap_explain.describe_shift(shift)}" for shift in agreement["shifts"]
     )
+    noisy = ", ".join(f"`{f}`" for f in agreement["noisy"]) or "none"
     paths.ensure_dirs()
     student_path = paths.REPORTS / "shap_students.csv"
     result.students.to_csv(student_path, index=False)
@@ -528,14 +534,13 @@ def cmd_explain(config: Config, args: argparse.Namespace) -> int:  # pragma: no 
         f"Permutation agreement (Spearman ρ): **{rho:.3f}**.\n\n"
         "The rankings answer different questions: SHAP measures each feature's "
         "average contribution in the fitted model, while permutation importance "
-        "measures the held-out AUC drop after shuffling a raw column. The largest "
-        "rank shifts in this run were:\n\n"
+        "measures the held-out AUC drop after shuffling a raw column. Correlated "
+        "inputs can share credit under SHAP, and a permutation drop only counts when "
+        "shuffling the column changes the held-out ranking. The largest rank shifts "
+        "in this run were:\n\n"
         f"{shift_lines}\n\n"
-        "These differences are expected: correlated inputs can share predictive "
-        "credit under SHAP, while permutation importance penalises a feature only "
-        "when shuffling it changes held-out ranking. In particular, `rcmistot` "
-        "ranks higher under SHAP than its permutation result, but its permutation "
-        "SD exceeds its mean drop, so it is not stable evidence of importance.\n\n"
+        f"Permutation drops within noise of zero (SD at least the mean drop): {noisy}. "
+        "A rank shift onto one of these is not evidence either way.\n\n"
         f"Per-student long-form explanations: `{paths.rel(student_path)}`.\n"
     )
     print(f"SHAP/permutation Spearman rho: {rho:.3f}")
@@ -548,9 +553,10 @@ def cmd_fairness(config: Config, args: argparse.Namespace) -> int:
     frame, dataset = _prepared(config)
     from . import fairness
 
-    frame, added = loader.join_school_meta(frame)
-    if "FreeLunch" not in added and "FreeLunch" not in frame:
+    if "FreeLunch" not in loader.join_school_meta(frame)[0]:
         raise FileNotFoundError("MetaData.csv is required for the free-lunch fairness slice")
+    # The shipped feature set: school context labels the slices and never
+    # reaches the model (F13). The join happens inside slice_table.
     results, _ = evaluate.run_models(
         frame,
         config.target,
@@ -560,8 +566,9 @@ def cmd_fairness(config: Config, args: argparse.Namespace) -> int:
         repeats=args.repeats,
         seed=config.seed,
     )
-    oof = evaluate.oof_frame(results["logistic"], frame, config.target)
-    table = fairness.analyze(oof, n_boot=args.bootstrap, seed=config.seed)
+    table = fairness.slice_table(
+        results["logistic"], frame, config.target, n_boot=args.bootstrap, seed=config.seed
+    )
     paths.ensure_dirs()
     csv_path = paths.REPORTS / "fairness_slices.csv"
     table.to_csv(csv_path, index=False)
@@ -716,11 +723,17 @@ def _paper_table(frame: pd.DataFrame, decimals: int = 4) -> pd.DataFrame:
 
 
 def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
-    """Replicate the paper's stated logistic protocol and re-test free lunch."""
+    """Replicate the paper's Table 1 protocol for all five models; re-test free lunch."""
     from . import paper_replication
 
     dataset = _load(config, allow_synthetic=False)
     targets = schema.TARGETS if args.all_targets else (config.target,)
+    models = tuple(
+        m for m in paper_replication.PAPER_MODELS if paper_replication.paper_spec(m).available
+    )
+    skipped = sorted(set(paper_replication.PAPER_MODELS) - set(models))
+    if skipped:
+        print(zoo.unavailable_note(skipped))
     side_by_side_rows = []
     freelunch_rows = []
     prepared_rows = []
@@ -735,17 +748,19 @@ def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
                 "MetaData.csv is required for the paper-protocol free-lunch re-test"
             )
         prepared_rows.append(f"`{target}`: {preparation.summary()}")
-        for strategy in ("school", "student"):
+        for strategy in paper_replication.STRATEGIES:
+            print(f"  {target}, {strategy}-split: {len(models)} models ...")
             result = paper_replication.run(
                 frame,
                 target,
                 strategy=strategy,
+                models=models,
                 n_folds=config.split.n_folds,
                 repeats=args.repeats,
                 seed=config.seed,
                 n_boot=args.bootstrap,
             )
-            side_by_side_rows.append(paper_replication.side_by_side(result))
+            side_by_side_rows.extend(paper_replication.side_by_side(result))
             freelunch_rows.append(paper_replication.freelunch_row(result))
 
     side_by_side = pd.DataFrame(side_by_side_rows)
@@ -763,29 +778,33 @@ def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
         "# Paper-protocol replication\n\n"
         f"Source: **{dataset.source}** data. {config.split.n_folds}-fold CV x "
         f"{args.repeats} shuffled repeat(s): school folds are group-disjoint and student "
-        "folds are stratified. The model uses the paper's 16 stated inputs and its "
-        '`-1` missing-value sentinel. The paper calls precision-recall area "AUC"; '
-        "this report calls it PR-AUC (average precision) so it is not confused with ROC-AUC.\n\n"
-        "The published comparator is the all-student logistic-regression row of Table 1 "
-        "in [Shangguan et al. (2024)](https://proceedings.neurips.cc/paper_files/"
+        "folds are stratified. Every model uses the paper's 16 stated inputs. Logistic "
+        "regression gets the paper's `-1` missing-value sentinel; XGBoost and LightGBM "
+        "take missing values natively; MaskMLP and MLP (Zeros) share one 64-64 network "
+        "that encodes missing as `-1` (MaskMLP, with masked pre-training) or `0` (MLP "
+        '(Zeros), no pre-training). The paper calls precision-recall area "AUC"; this '
+        "report calls it PR-AUC (average precision) so it is not confused with ROC-AUC.\n\n"
+        "The published comparators are the all-student rows of Table 1 in "
+        "[Shangguan et al. (2024)](https://proceedings.neurips.cc/paper_files/"
         "paper/2024/file/862170d83a17b7c2ef3c5a58e7f1992d-Paper-Datasets_and_"
         "Benchmarks_Track.pdf).\n\n"
-        "## Published versus replicated logistic regression\n\n"
+        "## Published versus replicated\n\n"
         + to_markdown(shown_side)
         + "\n\n`gap` is replication minus the published point estimate. The paper reports one "
         "five-fold aggregate, not its fold assignments, random seed, or uncertainty; therefore "
-        "none of these four point gaps can be uniquely explained. The repeated-CV SD quantifies "
-        "only the variability of this implementation's legal fold assignments. It is deliberately "
-        "not presented as a confidence interval around the published result.\n\n"
+        "no single point gap can be uniquely explained. The repeated-CV SD quantifies only the "
+        "variability of this implementation's legal fold assignments. It is deliberately not "
+        "presented as a confidence interval around the published result.\n\n"
         "The remaining implementation differences are documented rather than hidden: this project "
         "uses the released analysis table's labelled students (see F6), train-only scaling, and "
-        "the paper's described `-1` sentinel. The paper's table does not specify its exact fold "
-        "allocation or complete logistic-regression configuration. Those unresolved details, plus "
-        "the labelled-population discrepancy, are the documented explanation for every numerical "
-        "gap.\n\n"
+        "pre-trains MaskMLP on each training fold only, where the paper pre-trained on every "
+        "sample. The paper does not give its fold allocation, hyper-parameters beyond MaskMLP's "
+        "64-unit three-layer network and 25% mask, or the boosters' settings. Those unresolved "
+        "details, plus the labelled-population discrepancy, are the documented explanation for "
+        "every numerical gap.\n\n"
         "## School free-lunch re-test\n\n"
-        "FreeLunch is added only to the same 16 paper inputs. Each row is paired on identical "
-        "folds; the PR-AUC interval is a 95% student bootstrap interval.\n\n"
+        "FreeLunch is added only to the same 16 paper inputs of the logistic model. Each row is "
+        "paired on identical folds; the PR-AUC interval is a 95% student bootstrap interval.\n\n"
         + to_markdown(shown_freelunch)
         + "\n\nThe default feature contract remains unchanged: FreeLunch is a school-level "
         "context feature, not a default student ranking input.\n\n"
@@ -794,7 +813,7 @@ def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
         + "\n\nMachine-readable tables: "
         + f"`{paths.rel(side_path)}` and `{paths.rel(freelunch_path)}`.\n"
     )
-    print("published versus replicated logistic regression:")
+    print("published versus replicated:")
     print(shown_side.to_string(index=False))
     print("\npaired free-lunch re-test:")
     print(shown_freelunch.to_string(index=False))
@@ -963,8 +982,8 @@ def _cmd_reproduce(config: Config, args: argparse.Namespace) -> int:
         return 0
 
     expected = reproduce.load_expected()
-    strict = reproduce.same_architecture(record, expected)
-    checks, unrecorded = reproduce.compare(record, expected, strict_counts=strict)
+    strict = reproduce.same_platform(record, expected)
+    checks, unrecorded = reproduce.compare(record, expected, strict=strict)
     failed = [c for c in checks if not c.ok]
     gated = [c for c in checks if c.gated]
     env_then, env_now = expected.get("environment", {}), record["environment"]
@@ -976,9 +995,10 @@ def _cmd_reproduce(config: Config, args: argparse.Namespace) -> int:
         )
     if not strict:
         print(
-            "different CPU architecture from the recording run: thresholded counts "
-            f"({', '.join(sorted(reproduce.THRESHOLDED))}) are reported, not gated; "
-            "every continuous number is gated as usual"
+            "different platform (OS or CPU) from the recording run: thresholded counts "
+            f"({', '.join(sorted(reproduce.THRESHOLDED))}) and every number from "
+            f"{', '.join(sorted(reproduce.PLATFORM_DEPENDENT_MODELS))} are reported, not "
+            "gated; every other number, verdict and list is gated as usual"
         )
         for check in checks:
             if not check.gated and not check.within:
@@ -999,9 +1019,10 @@ def _cmd_reproduce(config: Config, args: argparse.Namespace) -> int:
             ),
             default=0.0,
         )
+        reported = f"; {len(checks) - len(gated)} reported" if not strict else ""
         print(
             f"\nreproduced: all {len(gated)} gated numbers agree to 3 dp "
-            f"(largest difference {worst:.1e})"
+            f"(largest difference {worst:.1e}{reported})"
         )
     if unrecorded:
         print(f"note: {len(unrecorded)} number(s) not in the record: {unrecorded[:5]}")
@@ -1178,10 +1199,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--all-targets", action="store_true", help="run both Word Identification and Word Attack"
     )
 
-    p_raw = sub.add_parser("raw-features", help="measure safe t=0 features from ECRIRawData.csv")
-    p_raw.add_argument("--base", default="logistic")
-    p_raw.add_argument("--repeats", type=int, default=10)
-    p_raw.add_argument("--bootstrap", type=int, default=2000)
+    sub.add_parser("raw-features", help="when the raw file's SAwsS and SArcS were measured (T31)")
 
     p_mask = sub.add_parser("maskmlp", help="compare MaskMLP variants with logistic and MLP")
     p_mask.add_argument("--repeats", type=int, default=10)

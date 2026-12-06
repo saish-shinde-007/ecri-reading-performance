@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import importlib
 import importlib.util
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -35,7 +37,31 @@ class ModelSpec:
 
     @property
     def available(self) -> bool:
-        return self.requires is None or importlib.util.find_spec(self.requires) is not None
+        return self.requires is None or load_problem(self.requires) is None
+
+
+OPENMP_HINT = "On macOS, XGBoost and LightGBM also need the OpenMP runtime: brew install libomp"
+
+
+@functools.cache
+def load_problem(module: str) -> str | None:
+    """Why an optional module cannot be used, or None when it imports.
+    Installed is not enough: the macOS XGBoost and LightGBM wheels fail at
+    import without libomp, so the module is imported, not just found."""
+    if importlib.util.find_spec(module) is None:
+        return "not installed"
+    try:
+        importlib.import_module(module)
+    except Exception as exc:  # XGBoostError, OSError: installed but broken
+        return f"installed but cannot load ({type(exc).__name__})"
+    return None
+
+
+def unavailable_note(names: list[str]) -> str:
+    """One line naming each skipped model and why, for the CLI."""
+    reasons = [f"{n} ({load_problem(r)})" for n in names if (r := BY_NAME[n].requires)]
+    hint = f". {OPENMP_HINT}" if any("cannot" in r for r in reasons) else ""
+    return "  skipping: " + "; ".join(reasons) + hint
 
 
 def _xgboost(seed: int):
@@ -159,31 +185,32 @@ SPECS: tuple[ModelSpec, ...] = (
             random_state=seed,
         ),
     ),
+    # The paper's MaskMLP (T32): NaN goes in untouched and the estimator applies
+    # the paper's own encoding (min-max to [0, 1], -1 for missing), so it gets
+    # the native-NaN preprocessor rather than the median fill above.
     ModelSpec(
         "masked_mlp",
-        "MLP with independent-cell masked-input cosine pre-training",
+        "MaskMLP: 64-64 MLP, masked-cell cosine pre-training, then fine-tuning",
         "neural",
-        lambda seed: MaskedMLPClassifier(
-            hidden_layer_sizes=(32, 16),
-            alpha=1.0,
-            mask_mode="independent",
-            pretrain_epochs=40,
-            fine_tune_epochs=120,
-            random_state=seed,
-        ),
+        lambda seed: MaskedMLPClassifier(mask_mode="independent", random_state=seed),
+        preprocessor=NATIVE_NAN,
+        native_nan=True,
     ),
     ModelSpec(
         "masked_mlp_blocks",
-        "MLP with whole-block masked-input cosine pre-training",
+        "MaskMLP with whole co-missing blocks masked instead of cells",
         "neural",
-        lambda seed: MaskedMLPClassifier(
-            hidden_layer_sizes=(32, 16),
-            alpha=1.0,
-            mask_mode="blocks",
-            pretrain_epochs=40,
-            fine_tune_epochs=120,
-            random_state=seed,
-        ),
+        lambda seed: MaskedMLPClassifier(mask_mode="blocks", random_state=seed),
+        preprocessor=NATIVE_NAN,
+        native_nan=True,
+    ),
+    ModelSpec(
+        "masked_mlp_nopretrain",
+        "the MaskMLP network and fine-tuning with no pre-training (ablation)",
+        "neural",
+        lambda seed: MaskedMLPClassifier(pretrain_epochs=0, random_state=seed),
+        preprocessor=NATIVE_NAN,
+        native_nan=True,
     ),
     ModelSpec(
         "xgboost",
@@ -212,7 +239,7 @@ BASELINE_NAMES: tuple[str, ...] = tuple(s.name for s in SPECS if s.family == "ba
 
 
 def available_models() -> dict[str, ModelSpec]:
-    """Specs whose optional dependency is installed."""
+    """Specs whose optional dependency is installed and imports."""
     return {name: spec for name, spec in BY_NAME.items() if spec.available}
 
 
@@ -227,8 +254,10 @@ def columns_for(spec: ModelSpec, X: pd.DataFrame) -> list[str]:
 
 def build_from_spec(spec: ModelSpec, X: pd.DataFrame, *, seed: int = 20260101) -> Pipeline:
     """Preprocessor + estimator, so every fit sees train-only statistics."""
-    if not spec.available:
-        raise ImportError(f"{spec.name} needs the optional package {spec.requires!r}")
+    problem = spec.requires and load_problem(spec.requires)
+    if problem:
+        hint = f". {OPENMP_HINT}" if "cannot" in problem else ""
+        raise ImportError(f"{spec.name} needs optional package {spec.requires!r}: {problem}{hint}")
     columns = columns_for(spec, X)
     return Pipeline(
         [

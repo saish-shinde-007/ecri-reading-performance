@@ -9,10 +9,10 @@ deciding that it is time.
 | Tag | Meaning |
 |---|---|
 | `v0.9.0` | Our tickets complete (T01–T28, T39): the pipeline, the evaluation, the model and its ranking contract, and this reproducibility gate. 70% of the plan. |
-| `v1.0.0` | All 39 tickets complete, including Sarvesh's T29–T38 (issues #2–#11). |
+| `v1.0.0` | All 39 tickets complete, including Sarvesh's T29–T38 (issues #2–#11) and the fixes from their audit. The gate records 383 numbers: every one the final report quotes. |
 
-`v1.0.0` waits for the final report (T38), because the release is meant to
-certify the numbers that report quotes.
+`v1.0.0` waited for the final report (T38), because the release certifies the
+numbers that report quotes.
 
 ## Cutting a release
 
@@ -25,6 +25,8 @@ certify the numbers that report quotes.
    make install    # exactly uv.lock
    make data       # pinned commit, sha256-verified
    ```
+   On macOS, `brew install libomp` first: XGBoost and LightGBM need it, and
+   the gate refuses to run without them.
 3. **Run the gate. It must pass end to end:**
    ```bash
    make release-check
@@ -49,9 +51,10 @@ certify the numbers that report quotes.
 
 ## Adding a model to the gate
 
-When a new model should appear in the README table (T29's boosting models,
-T32's MaskMLP), add its registry name to `CANONICAL_MODELS` in
-`src/ecri/reproduce.py` and its display name to `DISPLAY`. Then run
+When a new model should appear in the README table (as T29's boosting models
+and T32's MaskMLP variants did for `v1.0.0`), add its registry name to
+`CANONICAL_MODELS` in `src/ecri/reproduce.py` and its display name to
+`DISPLAY`. Then run
 `reproduce --write`, which records it and regenerates the README table. Until
 then, `ecri reproduce` reports the new model's numbers as "not in the record",
 and `test_the_record_covers_every_canonical_model` fails, so a model can't be

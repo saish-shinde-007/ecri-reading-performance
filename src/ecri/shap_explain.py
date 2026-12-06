@@ -49,12 +49,57 @@ def spearman_with_permutation(shap_table: pd.DataFrame, permutation: pd.DataFram
     return float(np.corrcoef(a, b)[0, 1])
 
 
+def compare_with_permutation(
+    shap_table: pd.DataFrame, permutation: pd.DataFrame, *, shifts: int = 5
+) -> dict[str, object]:
+    """Spearman rho, the largest rank shifts, and which permutation drops are noise.
+
+    A permutation drop whose SD is at least its mean is within noise of zero
+    (interpret.meaningful), so a rank shift onto it is not evidence either way.
+    """
+    shared = [f for f in shap_table.index if f in permutation.index]
+    shap_rank = {f: i + 1 for i, f in enumerate(shap_table.index)}
+    perm_rank = {f: i + 1 for i, f in enumerate(permutation.index)}
+    noisy = {
+        f
+        for f in shared
+        if permutation.loc[f, "auc_drop_sd"] >= permutation.loc[f, "auc_drop_mean"]
+    }
+    ordered = sorted(shared, key=lambda f: (-abs(shap_rank[f] - perm_rank[f]), shap_rank[f]))
+    return {
+        "spearman_rho": spearman_with_permutation(shap_table, permutation),
+        "shifts": [
+            {
+                "feature": f,
+                "shap_rank": shap_rank[f],
+                "permutation_rank": perm_rank[f],
+                "permutation_noisy": f in noisy,
+            }
+            for f in ordered[:shifts]
+        ],
+        "noisy": sorted(noisy, key=lambda f: perm_rank[f]),
+    }
+
+
+def describe_shift(shift: dict[str, object]) -> str:
+    """One report line for a rank shift, with its direction spelled out."""
+    shap_rank, perm_rank = shift["shap_rank"], shift["permutation_rank"]
+    direction = "higher under SHAP" if shap_rank < perm_rank else "higher under permutation"
+    noise = "; its permutation drop is within noise of zero" if shift["permutation_noisy"] else ""
+    return (
+        f"`{shift['feature']}`: SHAP rank {shap_rank}, permutation rank {perm_rank} "
+        f"({direction}{noise})"
+    )
+
+
 def run(
     frame: pd.DataFrame,
     target: str,
     *,
     seed: int = 20260101,
     top: int = 14,
+    plot: bool = True,
+    students: bool = True,
 ) -> ShapResult:
     """Fit logistic and return raw-feature global and per-student SHAP values."""
     try:
@@ -92,6 +137,10 @@ def run(
     ).sort_values("mean_abs_shap", ascending=False)
     summary.index.name = "feature"
 
+    expected = float(np.asarray(explanation.base_values).reshape(-1)[0])
+    if not students:
+        return ShapResult(summary, pd.DataFrame(), "", expected)
+
     probabilities = pipeline.predict_proba(X)[:, 1]
     student_ids = frame["StuID"].to_numpy() if "StuID" in frame else np.arange(len(frame))
     rows: list[dict[str, object]] = []
@@ -109,7 +158,9 @@ def run(
                     "p_adequate_growth": probabilities[i],
                 }
             )
-    students = pd.DataFrame(rows)
+    per_student = pd.DataFrame(rows)
+    if not plot:
+        return ShapResult(summary, per_student, "", expected)
 
     paths.ensure_dirs()
     fig, _ = plt.subplots(figsize=(9, max(3.5, 0.34 * min(top, len(summary)) + 1.2)))
@@ -126,5 +177,4 @@ def run(
     output = paths.FIGURES / "shap_summary_logistic.png"
     fig.savefig(output, dpi=120, bbox_inches="tight")
     plt.close(fig)
-    expected = float(np.asarray(explanation.base_values).reshape(-1)[0])
-    return ShapResult(summary, students, paths.rel(output), expected)
+    return ShapResult(summary, per_student, paths.rel(output), expected)

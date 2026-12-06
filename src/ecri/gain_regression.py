@@ -1,4 +1,14 @@
-"""Regression on raw Woodcock Word ID gain (T30)."""
+"""Regression on the raw Woodcock gain (T30).
+
+The label is `gain >= cut` (F1), which throws away how far each student lands
+from the cut. This module predicts the gain itself and asks whether ranking
+students by the predicted gain beats the classifier, on the same
+school-disjoint folds as every other comparison in the project.
+
+The gain comes from the raw file's t=1 row and is used as the TARGET only.
+The regressor is ridge on the classifier's own preprocessor, so the two
+differ in what they are fitted to and nothing else.
+"""
 
 from __future__ import annotations
 
@@ -7,48 +17,66 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.impute import SimpleImputer
-from sklearn.linear_model import LogisticRegression, Ridge
-from sklearn.metrics import (
-    accuracy_score,
-    mean_absolute_error,
-    r2_score,
-    roc_auc_score,
-    root_mean_squared_error,
-)
-from sklearn.model_selection import RepeatedStratifiedKFold
+from scipy.special import ndtr
+from sklearn.linear_model import Ridge
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
 
-from ecri import labels, paths
+from . import evaluate, labels, paths, schema, split
+from .features import build_preprocessor
+from .metrics import evaluate as score_metrics
 
-GAIN_THRESHOLD = 27.0
+# The cuts F1 derived from the data; evaluate() refuses a cut that does not
+# reproduce the label exactly.
+GAIN_THRESHOLDS = {schema.TARGET_WORD_ID: 27.0, schema.TARGET_WORD_ATTACK: 11.0}
+GAIN_THRESHOLD = GAIN_THRESHOLDS[schema.TARGET_WORD_ID]
 TARGET_MEASURE = "RMwidRS"
 MIN_LEAKAGE_T = 0.5
+RIDGE_ALPHA = 1.0
+# The time-varying measures a late row could leak, as named in the raw file.
+LATE_MEASURES = ("RMwidRS", "RMwdaRS", "NWFcls", "NWFwrc", "ORFwc", "SAwrS", "SAsrS", "SAtoS")
 
 
 @dataclass(frozen=True)
-class GainComparison:
-    """Repeated-CV regression metrics and thresholded-vs-classifier comparison."""
+class GainResult:
+    """The classifier and the gain regressor on one shared fold plan."""
 
-    rmse_mean: float
-    rmse_std: float
-    mae_mean: float
-    mae_std: float
-    r2_mean: float
-    r2_std: float
-    thresholded_roc_auc_mean: float
-    thresholded_roc_auc_std: float
-    classifier_roc_auc_mean: float
-    classifier_roc_auc_std: float
-    thresholded_accuracy_mean: float
-    classifier_accuracy_mean: float
-    paired_auc_diff: float
-    ci_low: float
-    ci_high: float
-    n_students: int
-    n_repeats: int
-    n_splits: int
+    classifier: evaluate.CVResult
+    # Scored as P(gain >= cut) under the fold's Gaussian residuals: a monotone
+    # function of the predicted gain, so ROC-AUC is the predicted gain's own,
+    # and a 0.5 cut is exactly "predicted gain >= cut".
+    regressor: evaluate.CVResult
+    predicted_gain: np.ndarray  # (repeats, students)
+    gain: np.ndarray  # (students,)
+    comparison: evaluate.Comparison  # ROC-AUC; see ridge_minus_logistic()
+    threshold: float
+
+    def _per_repeat(self, metric: str) -> np.ndarray:
+        errors = self.predicted_gain - self.gain
+        if metric == "rmse":
+            return np.sqrt((errors**2).mean(axis=1))
+        if metric == "mae":
+            return np.abs(errors).mean(axis=1)
+        if metric == "r2":
+            total = ((self.gain - self.gain.mean()) ** 2).sum()
+            return 1.0 - (errors**2).sum(axis=1) / total
+        raise ValueError(f"unknown regression metric {metric!r}")
+
+    def ridge_minus_logistic(self) -> tuple[float, float, float]:
+        """(delta, ci_low, ci_high) of regressor minus classifier ROC-AUC.
+
+        paired_bootstrap names the better model first; this fixes the sign.
+        """
+        c = self.comparison
+        if c.better == self.regressor.name:
+            return c.delta, c.ci_low, c.ci_high
+        return -c.delta, -c.ci_high, -c.ci_low
+
+    def mean(self, metric: str) -> float:
+        return float(self._per_repeat(metric).mean())
+
+    def sd(self, metric: str) -> float:
+        values = self._per_repeat(metric)
+        return float(values.std(ddof=1)) if len(values) > 1 else 0.0
 
 
 def build_gain_target(
@@ -70,118 +98,125 @@ def build_gain_target(
 def load_gain_target(
     analysis: pd.DataFrame,
     longitudinal_path: Path | None = None,
+    *,
+    measure: str = TARGET_MEASURE,
 ) -> pd.Series:
     """Load ``ECRIRawData.csv`` and build the raw gain target."""
     csv_path = longitudinal_path or paths.LONGITUDINAL_CSV
     longitudinal = pd.read_csv(csv_path)
-    return build_gain_target(analysis, longitudinal)
+    return build_gain_target(analysis, longitudinal, measure=measure)
 
 
 def assert_no_late_timepoint_leakage(
     features: pd.DataFrame,
+    student_ids: pd.Series,
     longitudinal: pd.DataFrame,
     *,
     min_t: float = MIN_LEAKAGE_T,
+    measures: tuple[str, ...] = LATE_MEASURES,
+    agreement: float = 0.95,
 ) -> None:
-    """Raise ValueError if any feature column matches a t >= 0.5 longitudinal value."""
-    late = longitudinal.loc[longitudinal["t"] >= min_t]
-    if late.empty:
-        return
-    for col in features.columns:
-        if any(token in col for token in ("_target", "_gain", "_t1", "_t05")):
-            raise ValueError(f"Leaky target/late column in features: {col}")
+    """Refuse any feature that copies a t >= min_t value, by name or by value.
+
+    A name check alone misses a late score under an innocent name, so every
+    numeric feature is also compared with every measure's late values and with
+    its late-minus-baseline gain. Agreeing on `agreement` of the students who
+    have both is a copy.
+    """
+    for column in features.columns:
+        if schema.is_leaking(column) or "_gain" in column.lower():
+            raise ValueError(f"leaky late-timepoint column in features: {column}")
+    ids = pd.Series(np.asarray(student_ids), index=features.index)
+    numeric = features.select_dtypes("number")
+    wide = {
+        measure: longitudinal.pivot_table(
+            index="StuID", columns="t", values=measure, aggfunc="first"
+        )
+        for measure in measures
+        if measure in longitudinal.columns
+    }
+    for measure, table in wide.items():
+        for t in [t for t in table.columns if t >= min_t]:
+            late = {f"{measure} at t={t:g}": table[t]}
+            if labels.BASELINE_T in table.columns:
+                late[f"{measure} gain to t={t:g}"] = table[t] - table[labels.BASELINE_T]
+            for what, values in late.items():
+                aligned = ids.map(values)
+                for column in numeric.columns:
+                    both = numeric[column].notna() & aligned.notna()
+                    if both.sum() < 10:
+                        continue
+                    same = np.isclose(numeric.loc[both, column], aligned[both]).mean()
+                    if same >= agreement:
+                        raise ValueError(f"feature {column} copies {what} ({same:.0%} equal)")
 
 
-def _make_regressor() -> Pipeline:
-    return Pipeline(
-        [
-            ("impute", SimpleImputer(strategy="median")),
-            ("scale", StandardScaler()),
-            ("model", Ridge(alpha=1.0)),
-        ]
+def _regressor(X_train: pd.DataFrame) -> Pipeline:
+    return Pipeline([("pre", build_preprocessor(X_train)), ("reg", Ridge(alpha=RIDGE_ALPHA))])
+
+
+def _cross_validate_regressor(
+    X: pd.DataFrame, y: pd.Series, gain: np.ndarray, plan: evaluate.FoldPlan, threshold: float
+) -> tuple[evaluate.CVResult, np.ndarray]:
+    y_true = y.to_numpy(int)
+    scores = np.full((plan.n_repeats, len(X)), np.nan)
+    predicted = np.full((plan.n_repeats, len(X)), np.nan)
+    per_fold = []
+    for r, folds in enumerate(plan.repeats):
+        for train_idx, test_idx in folds:
+            model = _regressor(X.iloc[train_idx])
+            model.fit(X.iloc[train_idx], gain[train_idx])
+            residual = gain[train_idx] - model.predict(X.iloc[train_idx])
+            spread = float(np.std(residual, ddof=1))
+            pred = model.predict(X.iloc[test_idx])
+            predicted[r, test_idx] = pred
+            scores[r, test_idx] = ndtr((pred - threshold) / spread)
+            per_fold.append(score_metrics(y_true[test_idx], scores[r, test_idx]))
+    result = evaluate.CVResult(
+        name="ridge_gain",
+        description=f"ridge on the raw gain, scored P(gain >= {threshold:g})",
+        oof_scores=scores,
+        y_true=y_true,
+        per_repeat=[score_metrics(y_true, scores[r]) for r in range(plan.n_repeats)],
+        per_fold=per_fold,
     )
-
-
-def _make_classifier(seed: int) -> Pipeline:
-    return Pipeline(
-        [
-            ("impute", SimpleImputer(strategy="median")),
-            ("scale", StandardScaler()),
-            ("model", LogisticRegression(max_iter=1000, random_state=seed)),
-        ]
-    )
+    return result, predicted
 
 
 def evaluate_gain_regression(
-    X: pd.DataFrame,
-    y_gain: pd.Series,
+    frame: pd.DataFrame,
+    gain: pd.Series,
+    target: str = schema.TARGET_WORD_ID,
     *,
-    threshold: float = GAIN_THRESHOLD,
-    n_splits: int = 5,
-    n_repeats: int = 10,
-    n_boot: int = 1000,
-    seed: int = 42,
-) -> GainComparison:
-    """Evaluate gain regression and compare thresholded predictions with a classifier."""
-    valid = y_gain.notna()
-    X_clean = X.loc[valid].reset_index(drop=True)
-    y_reg = y_gain.loc[valid].to_numpy(dtype=float)
-    y_bin = (y_reg >= threshold).astype(int)
+    strategy: str = "school",
+    n_folds: int = 5,
+    repeats: int = 10,
+    seed: int = 20260101,
+    n_boot: int = 4000,
+    threshold: float | None = None,
+) -> GainResult:
+    """Ridge on the gain against the registered logistic, on one fold plan.
 
-    cv = RepeatedStratifiedKFold(n_splits=n_splits, n_repeats=n_repeats, random_state=seed)
-    n_samples = len(y_reg)
-    reg_oof = np.zeros((n_repeats, n_samples), dtype=float)
-    clf_oof = np.zeros((n_repeats, n_samples), dtype=float)
-
-    for split_idx, (tr, te) in enumerate(cv.split(X_clean, y_bin)):
-        rep = split_idx // n_splits
-        reg = _make_regressor()
-        reg.fit(X_clean.iloc[tr], y_reg[tr])
-        reg_oof[rep, te] = reg.predict(X_clean.iloc[te])
-
-        clf = _make_classifier(seed)
-        clf.fit(X_clean.iloc[tr], y_bin[tr])
-        clf_oof[rep, te] = clf.predict_proba(X_clean.iloc[te])[:, 1]
-
-    rmses = [root_mean_squared_error(y_reg, reg_oof[r]) for r in range(n_repeats)]
-    maes = [mean_absolute_error(y_reg, reg_oof[r]) for r in range(n_repeats)]
-    r2s = [r2_score(y_reg, reg_oof[r]) for r in range(n_repeats)]
-    reg_aucs = [roc_auc_score(y_bin, reg_oof[r]) for r in range(n_repeats)]
-    clf_aucs = [roc_auc_score(y_bin, clf_oof[r]) for r in range(n_repeats)]
-    reg_accs = [accuracy_score(y_bin, reg_oof[r] >= threshold) for r in range(n_repeats)]
-    clf_accs = [accuracy_score(y_bin, clf_oof[r] >= 0.5) for r in range(n_repeats)]
-
-    reg_mean_score = reg_oof.mean(axis=0)
-    clf_mean_score = clf_oof.mean(axis=0)
-    rng = np.random.default_rng(seed)
-    diffs = np.empty(n_boot, dtype=float)
-    for b in range(n_boot):
-        idx = rng.integers(0, n_samples, size=n_samples)
-        if len(np.unique(y_bin[idx])) < 2:
-            diffs[b] = roc_auc_score(y_bin, reg_mean_score) - roc_auc_score(y_bin, clf_mean_score)
-        else:
-            diffs[b] = roc_auc_score(y_bin[idx], reg_mean_score[idx]) - roc_auc_score(
-                y_bin[idx], clf_mean_score[idx]
-            )
-    ci_low, ci_high = np.percentile(diffs, [2.5, 97.5])
-
-    return GainComparison(
-        rmse_mean=float(np.mean(rmses)),
-        rmse_std=float(np.std(rmses, ddof=1)) if n_repeats > 1 else 0.0,
-        mae_mean=float(np.mean(maes)),
-        mae_std=float(np.std(maes, ddof=1)) if n_repeats > 1 else 0.0,
-        r2_mean=float(np.mean(r2s)),
-        r2_std=float(np.std(r2s, ddof=1)) if n_repeats > 1 else 0.0,
-        thresholded_roc_auc_mean=float(np.mean(reg_aucs)),
-        thresholded_roc_auc_std=float(np.std(reg_aucs, ddof=1)) if n_repeats > 1 else 0.0,
-        classifier_roc_auc_mean=float(np.mean(clf_aucs)),
-        classifier_roc_auc_std=float(np.std(clf_aucs, ddof=1)) if n_repeats > 1 else 0.0,
-        thresholded_accuracy_mean=float(np.mean(reg_accs)),
-        classifier_accuracy_mean=float(np.mean(clf_accs)),
-        paired_auc_diff=float(np.mean(reg_aucs) - np.mean(clf_aucs)),
-        ci_low=float(ci_low),
-        ci_high=float(ci_high),
-        n_students=n_samples,
-        n_repeats=n_repeats,
-        n_splits=n_splits,
+    The plan is built exactly as `evaluate.run_models` builds it, so the
+    classifier here is the model-comparison logistic, number for number.
+    """
+    threshold = GAIN_THRESHOLDS[target] if threshold is None else threshold
+    X, y, groups = split.features_and_target(frame, target)
+    gain = gain.reindex(X.index)
+    if gain.isna().any():
+        raise ValueError(f"no raw gain for {int(gain.isna().sum())} labelled students")
+    if not np.array_equal((gain.to_numpy() >= threshold).astype(int), y.to_numpy()):
+        raise ValueError(f"gain >= {threshold:g} does not reproduce {target}; check the cut")
+    plan = evaluate.make_fold_plan(
+        X, y, groups, strategy=strategy, n_folds=n_folds, repeats=repeats, seed=seed
+    )
+    classifier = evaluate.cross_validate(X, y, plan, "logistic", seed=seed)
+    regressor, predicted = _cross_validate_regressor(X, y, gain.to_numpy(float), plan, threshold)
+    return GainResult(
+        classifier=classifier,
+        regressor=regressor,
+        predicted_gain=predicted,
+        gain=gain.to_numpy(float),
+        comparison=evaluate.paired_bootstrap(regressor, classifier, n_boot=n_boot, seed=seed),
+        threshold=threshold,
     )

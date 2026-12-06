@@ -1,6 +1,7 @@
 import pytest
 
-from ecri import cli, loader, paths
+from ecri import cli, evaluate, loader, paths
+from ecri.models import zoo
 
 
 @pytest.fixture(autouse=True)
@@ -67,6 +68,16 @@ def test_cv_compares_models_and_writes_a_report(capsys):
     assert (paths.REPORTS / "model_comparison.md").is_file()
 
 
+def test_default_model_list_names_each_skipped_model_and_why(capsys, monkeypatch):
+    problems = {"xgboost": "installed but cannot load (XGBoostError)"}
+    monkeypatch.setattr(zoo, "load_problem", problems.get)
+    names = cli._model_names(None)
+    assert "xgboost" not in names and "lightgbm" in names
+    out = capsys.readouterr().out
+    assert "skipping: xgboost (installed but cannot load (XGBoostError)). On macOS" in out
+    assert out.count("brew install libomp") == 1
+
+
 def test_cv_rejects_unknown_models():
     with pytest.raises(SystemExit):
         cli.main(["-q", "cv", "--models", "transformer"])
@@ -92,10 +103,22 @@ def test_fairness_writes_slice_report(capsys, monkeypatch):
         "load_school_meta",
         lambda: pd.DataFrame({"SchlID": np.arange(1, 45), "FreeLunch": np.linspace(0.1, 0.9, 44)}),
     )
+    fitted_on = []
+    run_models = evaluate.run_models
+
+    def spy(frame, *args, **kwargs):
+        fitted_on.append(set(frame.columns))
+        return run_models(frame, *args, **kwargs)
+
+    monkeypatch.setattr(evaluate, "run_models", spy)
     assert cli.main(["-q", "fairness", "--repeats", "1", "--bootstrap", "20"]) == 0
     assert (paths.REPORTS / "fairness.md").is_file()
-    assert (paths.REPORTS / "fairness_slices.csv").is_file()
-    assert "within noise" in capsys.readouterr().out or "cleared noise" in capsys.readouterr().out
+    slices = pd.read_csv(paths.REPORTS / "fairness_slices.csv")
+    assert "FreeLunchTercile" in set(slices["slice"])
+    # The audited model is the deployed one: FreeLunch labels slices, never an input.
+    assert fitted_on and all("FreeLunch" not in columns for columns in fitted_on)
+    out = capsys.readouterr().out
+    assert "within noise" in out or "cleared noise" in out
 
 
 def test_calibrate_states_its_cost_assumption(capsys):
@@ -109,6 +132,35 @@ def test_school_without_metadata_exits_cleanly(capsys, monkeypatch, tmp_path):
     monkeypatch.setattr(loader.paths, "SCHOOL_META_CSV", tmp_path / "absent.csv")
     assert cli.main(["-q", "school"]) == 0
     assert "nothing to join" in capsys.readouterr().out
+
+
+def test_raw_features_reports_the_t0_gap(capsys, monkeypatch, tmp_path):
+    import pandas as pd
+
+    raw = tmp_path / "raw.csv"
+    pd.DataFrame(
+        {
+            "StuID": [1.0, 2.0, 1.0, 2.0],
+            "t": [0.0, 0.0, 1.0, 1.0],
+            "SAwsS": [None, None, 510.0, 515.0],
+            "SArcS": [None, None, 520.0, None],
+        }
+    ).to_csv(raw, index=False)
+    monkeypatch.setattr(paths, "LONGITUDINAL_CSV", raw)
+    assert cli.main(["-q", "raw-features"]) == 0
+    assert "Neither was measured at t=0" in capsys.readouterr().out
+    rows = [
+        [cell.strip() for cell in line.strip("|").split("|")]
+        for line in (paths.REPORTS / "raw_features.md").read_text().splitlines()
+        if line.startswith("| t=")
+    ]
+    assert rows == [["t=0", "2", "0", "0"], ["t=1", "2", "2", "1"]]
+
+
+def test_raw_features_without_the_raw_file_exits_cleanly(capsys, monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "LONGITUDINAL_CSV", tmp_path / "absent.csv")
+    assert cli.main(["-q", "raw-features"]) == 2
+    assert "make data" in capsys.readouterr().err
 
 
 def test_paper_replication_writes_side_by_side_report(capsys, monkeypatch):
@@ -212,3 +264,28 @@ def test_reproduce_without_the_pinned_data_exits_cleanly(tmp_path, monkeypatch, 
     monkeypatch.setattr(paths, "RAW", tmp_path)
     assert cli.main(["-q", "reproduce"]) == 2
     assert "make data" in capsys.readouterr().err
+
+
+def _rerun_elsewhere(monkeypatch, shift_forest_auc: float):
+    """The Linux x86-64 CI run in miniature, from the committed record."""
+    import copy
+
+    from ecri import reproduce
+
+    record = copy.deepcopy(reproduce.load_expected())
+    record["environment"].update(machine="x86_64", system="Linux")
+    record["model_comparison"]["models"]["xgboost"]["auc_mean"] -= 6e-4
+    record["model_comparison"]["models"]["random_forest"]["auc_mean"] += shift_forest_auc
+    monkeypatch.setattr(reproduce, "run", lambda **_: record)
+
+
+def test_reproduce_on_another_platform_reports_xgboost_and_gates_the_rest(monkeypatch, capsys):
+    _rerun_elsewhere(monkeypatch, shift_forest_auc=0.0)
+    assert cli.main(["-q", "reproduce"]) == 0
+    out = capsys.readouterr().out
+    assert "different platform (OS or CPU)" in out
+    assert "info model_comparison.models.xgboost.auc_mean" in out
+    assert "all 268 gated numbers agree to 3 dp (largest difference 0.0e+00; 115 reported)" in out
+    _rerun_elsewhere(monkeypatch, shift_forest_auc=6e-4)
+    assert cli.main(["-q", "reproduce"]) == 1
+    assert "FAIL model_comparison.models.random_forest.auc_mean" in capsys.readouterr().out

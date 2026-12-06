@@ -1,10 +1,13 @@
-"""Paper-protocol replication helpers for T35.
+"""Paper-protocol replication (T35).
 
-The project normally evaluates a broader, leakage-guarded feature contract.  The
-NeurIPS paper instead describes 16 inputs and represents missing measurements
-as -1.  Keeping that protocol in this module makes the comparison explicit
-rather than letting a result labelled "replication" quietly use a different
-feature set or metric.
+The project normally evaluates a broader, leakage-guarded feature contract.
+The NeurIPS paper instead describes 16 inputs and represents a missing
+measurement as -1. Keeping that protocol in this module makes the comparison
+explicit rather than letting a result labelled "replication" quietly use a
+different feature set or metric.
+
+Every model in the paper's Table 1 baseline set is run: logistic regression,
+XGBoost, LightGBM, MLP (Zeros) and MaskMLP, on both of its split settings.
 """
 
 from __future__ import annotations
@@ -14,7 +17,8 @@ from dataclasses import dataclass
 import pandas as pd
 
 from . import evaluate, schema, split
-from .features import PreprocessorConfig
+from .features import NATIVE_NAN, PreprocessorConfig
+from .masked_mlp import MaskedMLPClassifier
 from .models import zoo
 
 # Section 4.1 of the paper: eight beginning-of-year assessments, Gender, Tx,
@@ -39,21 +43,41 @@ PAPER_FEATURES = (
     "TKPctCrct",
 )
 
-# Table 1, all-student logistic-regression entries.  The paper calls its
-# precision-recall area "AUC"; the project calls the same quantity AP so it is
-# never confused with ROC-AUC.
-PUBLISHED_LOGISTIC = {
-    schema.TARGET_WORD_ID: {
-        "label": "Word Identification",
-        "school": {"accuracy": 0.6119, "average_precision": 0.6121},
-        "student": {"accuracy": 0.6207, "average_precision": 0.6201},
+TASKS = {schema.TARGET_WORD_ID: "Word Identification", schema.TARGET_WORD_ATTACK: "Word Attack"}
+WI, WA = schema.TARGET_WORD_ID, schema.TARGET_WORD_ATTACK
+
+# Table 1, "All Students" rows, as (accuracy, PR-area). The paper calls its
+# precision-recall area "AUC"; the project calls it AP (average precision) so
+# it is never confused with ROC-AUC.
+PUBLISHED: dict[str, dict] = {
+    "logistic": {
+        "label": "Logistic regression",
+        WI: {"school": (0.6119, 0.6121), "student": (0.6207, 0.6201)},
+        WA: {"school": (0.5923, 0.5591), "student": (0.6281, 0.5666)},
     },
-    schema.TARGET_WORD_ATTACK: {
-        "label": "Word Attack",
-        "school": {"accuracy": 0.5923, "average_precision": 0.5591},
-        "student": {"accuracy": 0.6281, "average_precision": 0.5666},
+    "xgboost": {
+        "label": "XGBoost",
+        WI: {"school": (0.6503, 0.6515), "student": (0.6607, 0.6603)},
+        WA: {"school": (0.6090, 0.5817), "student": (0.6119, 0.5743)},
+    },
+    "lightgbm": {
+        "label": "LightGBM",
+        WI: {"school": (0.6651, 0.6653), "student": (0.6711, 0.6702)},
+        WA: {"school": (0.6223, 0.5593), "student": (0.6385, 0.5763)},
+    },
+    "mlp_zeros": {
+        "label": "MLP (Zeros)",
+        WI: {"school": (0.6725, 0.6670), "student": (0.6756, 0.6745)},
+        WA: {"school": (0.6535, 0.6303), "student": (0.6756, 0.6368)},
+    },
+    "maskmlp": {
+        "label": "MaskMLP",
+        WI: {"school": (0.6726, 0.6693), "student": (0.6919, 0.6899)},
+        WA: {"school": (0.6697, 0.6545), "student": (0.6741, 0.6485)},
     },
 }
+PAPER_MODELS: tuple[str, ...] = tuple(PUBLISHED)
+STRATEGIES = ("school", "student")
 
 PAPER_PREPROCESSOR = PreprocessorConfig(
     numeric_impute="constant",
@@ -64,32 +88,73 @@ PAPER_PREPROCESSOR = PreprocessorConfig(
 )
 
 
+def paper_spec(model: str, *, include_freelunch: bool = False) -> zoo.ModelSpec:
+    """One Table-1 model on the paper's 16 inputs, optionally plus free lunch.
+
+    Logistic regression gets the -1 sentinel before scaling. The boosters take
+    NaN natively. Both MLPs use the MaskMLP network, which min-max scales and
+    encodes missing as -1 itself; MLP (Zeros) fills 0 instead and skips
+    pre-training, which is the paper's own contrast.
+    """
+    if model not in PUBLISHED:
+        raise ValueError(f"unknown paper model {model!r}; known: {list(PUBLISHED)}")
+    columns = PAPER_FEATURES + (("FreeLunch",) if include_freelunch else ())
+    requires = None
+    preprocessor = NATIVE_NAN
+    family = "neural"
+    if model == "logistic":
+        estimator, preprocessor, family = (
+            zoo.BY_NAME["logistic"].estimator,
+            PAPER_PREPROCESSOR,
+            "linear",
+        )
+    elif model in {"xgboost", "lightgbm"}:
+        estimator, requires, family = (
+            zoo.BY_NAME[model].estimator,
+            zoo.BY_NAME[model].requires,
+            "tree",
+        )
+    elif model == "mlp_zeros":
+
+        def estimator(seed: int) -> MaskedMLPClassifier:
+            return MaskedMLPClassifier(pretrain_epochs=0, missing_value=0.0, random_state=seed)
+
+    else:
+
+        def estimator(seed: int) -> MaskedMLPClassifier:
+            return MaskedMLPClassifier(random_state=seed)
+
+    suffix = "_freelunch" if include_freelunch else ""
+    return zoo.ModelSpec(
+        name=f"paper_{model}{suffix}",
+        description=f"paper protocol {PUBLISHED[model]['label']}"
+        + (" plus school free-lunch rate" if include_freelunch else ""),
+        family=family,
+        estimator=estimator,
+        preprocessor=preprocessor,
+        columns=columns,
+        requires=requires,
+        native_nan=preprocessor is NATIVE_NAN,
+    )
+
+
 @dataclass(frozen=True)
 class ProtocolRun:
-    """Paired baseline/free-lunch results for one target and split policy."""
+    """Every paper model, and the free-lunch logistic re-test, on common folds."""
 
     target: str
     strategy: str
+    # Keyed by paper model, plus "logistic_freelunch".
     results: dict[str, evaluate.CVResult]
     ap_comparison: evaluate.Comparison
     accuracy_comparison: evaluate.Comparison
 
-
-def paper_logistic_spec(*, include_freelunch: bool = False) -> zoo.ModelSpec:
-    """The paper-like logistic model, optionally with the school FRL feature."""
-    columns = PAPER_FEATURES + (("FreeLunch",) if include_freelunch else ())
-    return zoo.ModelSpec(
-        name="paper_logistic_freelunch" if include_freelunch else "paper_logistic",
-        description=(
-            "paper 16 inputs, -1 missing sentinel, plus school free-lunch rate"
-            if include_freelunch
-            else "paper 16 inputs with -1 missing sentinel"
-        ),
-        family="linear",
-        estimator=zoo.BY_NAME["logistic"].estimator,
-        preprocessor=PAPER_PREPROCESSOR,
-        columns=columns,
-    )
+    def freelunch_effect(self, metric: str = "average_precision") -> tuple[float, float, float]:
+        """(delta, ci_low, ci_high) of free lunch added minus the 16 inputs alone."""
+        c = self.ap_comparison if metric == "average_precision" else self.accuracy_comparison
+        if c.better == self.results["logistic_freelunch"].name:
+            return c.delta, c.ci_low, c.ci_high
+        return -c.delta, -c.ci_high, -c.ci_low
 
 
 def run(
@@ -97,15 +162,18 @@ def run(
     target: str,
     *,
     strategy: str,
+    models: tuple[str, ...] = PAPER_MODELS,
     n_folds: int = 5,
     repeats: int = 10,
     seed: int = 20260101,
     n_boot: int = 2000,
 ) -> ProtocolRun:
-    """Run the paper-like baseline and its FRL re-test on common folds."""
+    """Run the paper models and the free-lunch re-test on one fold plan."""
     missing = [column for column in (*PAPER_FEATURES, "FreeLunch") if column not in frame]
     if missing:
         raise ValueError(f"paper-protocol frame is missing {missing}")
+    if "logistic" not in models:
+        raise ValueError("the free-lunch re-test needs the paper's logistic regression")
 
     # Build the plan from the baseline columns only.  Feature variants must
     # share it exactly or the free-lunch comparison would not be paired.
@@ -119,68 +187,65 @@ def run(
         repeats=repeats,
         seed=seed,
     )
-    base = paper_logistic_spec()
-    with_freelunch = paper_logistic_spec(include_freelunch=True)
     results = {
-        "paper_protocol": evaluate.cross_validate(
-            X, y, plan, base, seed=seed, label="paper_protocol"
-        ),
-        "paper_protocol_plus_freelunch": evaluate.cross_validate(
-            X, y, plan, with_freelunch, seed=seed, label="paper_protocol_plus_freelunch"
-        ),
+        model: evaluate.cross_validate(X, y, plan, paper_spec(model), seed=seed) for model in models
     }
+    results["logistic_freelunch"] = evaluate.cross_validate(
+        X, y, plan, paper_spec("logistic", include_freelunch=True), seed=seed
+    )
+    enriched, base = results["logistic_freelunch"], results["logistic"]
     return ProtocolRun(
         target=target,
         strategy=strategy,
         results=results,
         ap_comparison=evaluate.paired_bootstrap(
-            results["paper_protocol_plus_freelunch"],
-            results["paper_protocol"],
-            metric="average_precision",
-            n_boot=n_boot,
-            seed=seed,
+            enriched, base, metric="average_precision", n_boot=n_boot, seed=seed
         ),
         accuracy_comparison=evaluate.paired_bootstrap(
-            results["paper_protocol_plus_freelunch"],
-            results["paper_protocol"],
-            metric="accuracy",
-            n_boot=n_boot,
-            seed=seed,
+            enriched, base, metric="accuracy", n_boot=n_boot, seed=seed
         ),
     )
 
 
-def side_by_side(run: ProtocolRun) -> dict[str, float | str]:
-    """One paper-versus-replication row for the report table."""
-    paper = PUBLISHED_LOGISTIC[run.target][run.strategy]
-    result = run.results["paper_protocol"]
-    return {
-        "task": PUBLISHED_LOGISTIC[run.target]["label"],
-        "split": f"{run.strategy}-split",
-        "paper_accuracy": paper["accuracy"],
-        "replication_accuracy": result.mean("accuracy"),
-        "replication_accuracy_sd": result.sd("accuracy"),
-        "accuracy_gap": result.mean("accuracy") - paper["accuracy"],
-        "paper_pr_auc": paper["average_precision"],
-        "replication_pr_auc": result.mean("average_precision"),
-        "replication_pr_auc_sd": result.sd("average_precision"),
-        "pr_auc_gap": result.mean("average_precision") - paper["average_precision"],
-    }
+def side_by_side(run: ProtocolRun) -> list[dict[str, float | str]]:
+    """Paper-versus-replication rows for the report table, one per model."""
+    rows = []
+    for model, result in run.results.items():
+        if model not in PUBLISHED:
+            continue
+        accuracy, pr_area = PUBLISHED[model][run.target][run.strategy]
+        rows.append(
+            {
+                "task": TASKS[run.target],
+                "split": f"{run.strategy}-split",
+                "model": PUBLISHED[model]["label"],
+                "paper_accuracy": accuracy,
+                "replication_accuracy": result.mean("accuracy"),
+                "replication_accuracy_sd": result.sd("accuracy"),
+                "accuracy_gap": result.mean("accuracy") - accuracy,
+                "paper_pr_auc": pr_area,
+                "replication_pr_auc": result.mean("average_precision"),
+                "replication_pr_auc_sd": result.sd("average_precision"),
+                "pr_auc_gap": result.mean("average_precision") - pr_area,
+            }
+        )
+    return rows
 
 
 def freelunch_row(run: ProtocolRun) -> dict[str, float | str]:
     """One paired free-lunch re-test row for the report table."""
-    base = run.results["paper_protocol"]
-    enriched = run.results["paper_protocol_plus_freelunch"]
+    base = run.results["logistic"]
+    enriched = run.results["logistic_freelunch"]
+    delta, low, high = run.freelunch_effect()
     return {
-        "task": PUBLISHED_LOGISTIC[run.target]["label"],
+        "task": TASKS[run.target],
         "split": f"{run.strategy}-split",
         "baseline_accuracy": base.mean("accuracy"),
         "freelunch_accuracy": enriched.mean("accuracy"),
         "baseline_pr_auc": base.mean("average_precision"),
         "freelunch_pr_auc": enriched.mean("average_precision"),
-        "pr_auc_delta": run.ap_comparison.delta,
-        "pr_auc_ci_low": run.ap_comparison.ci_low,
-        "pr_auc_ci_high": run.ap_comparison.ci_high,
-        "pr_auc_verdict": "clears noise" if run.ap_comparison.decisive else "within noise",
+        "pr_auc_delta": delta,
+        "pr_auc_ci_low": low,
+        "pr_auc_ci_high": high,
+        "pr_auc_verdict": "clears noise" if low > 0 or high < 0 else "within noise",
     }

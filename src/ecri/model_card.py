@@ -40,6 +40,65 @@ def _fmt(value: object, decimals: int = 3) -> str:
     return f"{float(value):.{decimals}f}"
 
 
+def _group(value: object) -> str:
+    """'1.0' -> '1', so a float-coded group reads like an integer-coded one."""
+    try:
+        number = float(str(value))
+    except ValueError:
+        return str(value)
+    return str(int(number)) if number.is_integer() else str(value)
+
+
+# How the slice columns read in prose.
+SLICE_NAMES = {"Tx": "intervention arm (Tx)", "FreeLunchTercile": "school free-lunch tercile"}
+
+
+def _slice_list(slices: list[str]) -> str:
+    names = [SLICE_NAMES.get(name, name) for name in slices]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _slice_summary(fairness: pd.DataFrame) -> tuple[str, str]:
+    """The verdict sentences above the slice table and the caveat below it.
+
+    Built from the table's own verdict columns, so the prose cannot claim a gap
+    the numbers do not show.
+    """
+    order = list(dict.fromkeys(fairness["slice"]))
+
+    def clearing(column: str) -> list[str]:
+        flagged = set(fairness.loc[fairness[column] == "gap clears noise", "slice"])
+        return [name for name in order if name in flagged]
+
+    sentences = []
+    if "auc_gap_verdict" in fairness:
+        auc = clearing("auc_gap_verdict")
+        sentences.append(
+            f"ROC-AUC gaps cleared noise for {_slice_list(auc)}."
+            if auc
+            else "No slice's ROC-AUC gap cleared noise."
+        )
+    recall = clearing("recall_gap_verdict")
+    within = [name for name in order if name not in recall]
+    if not recall:
+        sentences.append("No slice's recall-at-risk gap cleared noise.")
+    elif within:
+        sentences.append(
+            f"Recall-at-risk gaps cleared noise for {_slice_list(recall)}, and were "
+            f"within noise for {_slice_list(within)}."
+        )
+    else:
+        sentences.append(f"Recall-at-risk gaps cleared noise for {_slice_list(recall)}.")
+
+    widest = fairness.loc[(fairness["auc_high"] - fairness["auc_low"]).idxmax()]
+    caveat = (
+        f"The widest interval belongs to {widest['slice']}={_group(widest['group'])} "
+        f"(n={int(widest['n'])}), whose ROC-AUC could be anywhere from "
+        f"{_fmt(widest['auc_low'])} to {_fmt(widest['auc_high'])}."
+    )
+    return " ".join(sentences), caveat
+
+
 def _fairness_table(fairness: pd.DataFrame) -> pd.DataFrame:
     """A compact, legible subset of the complete T34 slice result."""
     table = fairness.loc[
@@ -57,6 +116,7 @@ def _fairness_table(fairness: pd.DataFrame) -> pd.DataFrame:
             "recall_gap_verdict",
         ],
     ].copy()
+    table["group"] = table["group"].map(_group)
     table["auc (95% interval)"] = table.apply(
         lambda row: f"{_fmt(row['auc'])} [{_fmt(row['auc_low'])}, {_fmt(row['auc_high'])}]",
         axis=1,
@@ -90,8 +150,9 @@ def render(metadata: dict[str, Any], fairness: pd.DataFrame, *, bundle_dir: str 
     calibration = metadata["calibration"]
     operating = metadata["operating_points"]
     recommended = operating["recommended"]
-    tiers = ", ".join(str(t).rstrip(".0") for t in population["training_tiers"]) or "none"
+    tiers = ", ".join(_group(t) for t in population["training_tiers"]) or "none"
     fairness_markdown = to_markdown(_fairness_table(fairness))
+    slice_verdicts, slice_caveat = _slice_summary(fairness)
     sweep = pd.DataFrame(operating["sweep"])
     sweep["cost_ratio"] = sweep["cost_ratio"].map(lambda value: f"{float(value):g}:1")
     for column in ("threshold", "flagged_rate", "recall_at_risk", "precision_at_risk"):
@@ -166,15 +227,14 @@ whole cohort (F11). A threshold without its stated cost ratio is not meaningful.
 ## Slice results and equity limits
 
 T34 measured the following slices using 95% student-bootstrap intervals.
-ROC-AUC gaps did not clear noise; recall-at-risk gaps did for LEP, SpEd, and
-intervention arm. Those differences are a deployment risk, not a reason to
+{slice_verdicts}
+A gap that clears noise is a deployment risk to monitor, not a reason to
 withhold support from any group.
 
 {fairness_markdown}
 
-The small SpEd=1 slice has especially wide uncertainty. School free-lunch
-terciles and Gender were within noise for at-risk recall. FreeLunch and racial
-composition are not default ranking inputs (F13/F21).
+{slice_caveat}
+FreeLunch and racial composition are not default ranking inputs (F13/F21).
 
 ## Safety, privacy, and accountability
 

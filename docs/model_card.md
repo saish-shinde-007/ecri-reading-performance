@@ -21,7 +21,7 @@ policy.
 ## Model and population
 
 - Model: `L2 logistic regression on the full feature set` (`logistic`);
-  `24` baseline features.
+  `22` baseline features.
 - Training data: **946 labelled students** from **44 schools**
   (`real` source; target `RMwidRS_target`).
 - In-population tier(s): **2**. The model was fit chiefly to Tier-2
@@ -72,27 +72,26 @@ whole cohort (F11). A threshold without its stated cost ratio is not meaningful.
 ## Slice results and equity limits
 
 T34 measured the following slices using 95% student-bootstrap intervals.
-ROC-AUC gaps did not clear noise; recall-at-risk gaps did for LEP, SpEd, and
-intervention arm. Those differences are a deployment risk, not a reason to
+No slice's ROC-AUC gap cleared noise. Recall-at-risk gaps cleared noise for LEP, SpEd, intervention arm (Tx) and school free-lunch tercile, and were within noise for Gender.
+A gap that clears noise is a deployment risk to monitor, not a reason to
 withhold support from any group.
 
 |    | slice            | group  | n   | auc (95% interval)   | recall at risk | recall gap vs rest (95% interval) | recall_gap_verdict |
 |----|------------------|--------|-----|----------------------|----------------|-----------------------------------|--------------------|
-| 0  | LEP              | 1.0    | 192 | 0.718 [0.641, 0.788] | 0.712          | [0.091, 0.297]                    | gap clears noise   |
-| 1  | LEP              | 0.0    | 751 | 0.662 [0.622, 0.701] | 0.515          | [-0.287, -0.087]                  | gap clears noise   |
-| 2  | SpEd             | 0.0    | 871 | 0.671 [0.637, 0.705] | 0.535          | [-0.361, -0.093]                  | gap clears noise   |
-| 3  | SpEd             | 1.0    | 71  | 0.641 [0.510, 0.769] | 0.783          | [0.113, 0.370]                    | gap clears noise   |
-| 4  | Gender           | 1.0    | 495 | 0.685 [0.639, 0.732] | 0.584          | [-0.037, 0.141]                   | within noise       |
-| 5  | Gender           | 0.0    | 451 | 0.665 [0.614, 0.713] | 0.533          | [-0.144, 0.043]                   | within noise       |
-| 6  | Tx               | 1      | 429 | 0.671 [0.616, 0.723] | 0.475          | [-0.234, -0.051]                  | gap clears noise   |
-| 7  | Tx               | 0      | 517 | 0.665 [0.621, 0.710] | 0.617          | [0.054, 0.238]                    | gap clears noise   |
-| 8  | FreeLunchTercile | low    | 316 | 0.708 [0.650, 0.763] | 0.511          | [-0.166, 0.026]                   | within noise       |
-| 9  | FreeLunchTercile | middle | 315 | 0.654 [0.593, 0.717] | 0.597          | [-0.039, 0.158]                   | within noise       |
-| 10 | FreeLunchTercile | high   | 315 | 0.653 [0.593, 0.712] | 0.562          | [-0.093, 0.101]                   | within noise       |
+| 0  | LEP              | 1      | 192 | 0.697 [0.619, 0.768] | 0.692          | [0.066, 0.275]                    | gap clears noise   |
+| 1  | LEP              | 0      | 751 | 0.656 [0.618, 0.694] | 0.523          | [-0.266, -0.056]                  | gap clears noise   |
+| 2  | SpEd             | 0      | 871 | 0.661 [0.624, 0.697] | 0.535          | [-0.372, -0.118]                  | gap clears noise   |
+| 3  | SpEd             | 1      | 71  | 0.634 [0.494, 0.763] | 0.804          | [0.142, 0.391]                    | gap clears noise   |
+| 4  | Gender           | 1      | 495 | 0.672 [0.625, 0.717] | 0.567          | [-0.080, 0.103]                   | within noise       |
+| 5  | Gender           | 0      | 451 | 0.659 [0.607, 0.709] | 0.556          | [-0.102, 0.084]                   | within noise       |
+| 6  | Tx               | 1      | 429 | 0.656 [0.602, 0.709] | 0.459          | [-0.268, -0.080]                  | gap clears noise   |
+| 7  | Tx               | 0      | 517 | 0.658 [0.610, 0.703] | 0.633          | [0.080, 0.268]                    | gap clears noise   |
+| 8  | FreeLunchTercile | low    | 316 | 0.712 [0.653, 0.769] | 0.647          | [0.020, 0.219]                    | gap clears noise   |
+| 9  | FreeLunchTercile | middle | 315 | 0.661 [0.598, 0.721] | 0.617          | [-0.015, 0.178]                   | within noise       |
+| 10 | FreeLunchTercile | high   | 315 | 0.647 [0.589, 0.707] | 0.438          | [-0.286, -0.098]                  | gap clears noise   |
 
-The small SpEd=1 slice has especially wide uncertainty. School free-lunch
-terciles and Gender were within noise for at-risk recall. FreeLunch and racial
-composition are not default ranking inputs (F13/F21).
+The widest interval belongs to SpEd=1 (n=71), whose ROC-AUC could be anywhere from 0.494 to 0.763.
+FreeLunch and racial composition are not default ranking inputs (F13/F21).
 
 ## Safety, privacy, and accountability
 
@@ -105,8 +104,8 @@ composition are not default ranking inputs (F13/F21).
   the ranking if it creates a material disparity or conflicts with educator
   evidence.
 - The data is CC BY-NC-SA 4.0 and must not be committed. The bundle's
-  provenance is recorded in `model.json`: ECRI `0.9.0` at
-  `b72b542fd9ef4800f2db84222856753ee46ce7f2`, created `2026-12-04T21:54:13+00:00`.
+  provenance is recorded in `model.json`: ECRI `1.0.0` at
+  `a7efafcb8f323903dd89fe9fe6c310efa28e89e2`, created `2026-12-06T02:17:02+00:00`.
 
 ## Reproduction
 

@@ -32,33 +32,25 @@ def test_missing_contract_column_rejected(raw_frame):
         loader.validate(raw_frame.drop(columns=["ORFwc"]))
 
 
-def test_raw_baseline_join_uses_only_t0_and_preserves_rows(prepared):
+def test_raw_availability_counts_recorded_values_per_time_point():
     raw = pd.DataFrame(
-        [
-            {"StuID": 1.0, "t": 0.0, "SAwsS": 101.0, "SArcS": 201.0},
-            {"StuID": 1.0, "t": 0.5, "SAwsS": 901.0, "SArcS": 902.0},
-            {"StuID": 2.0, "t": 0.5, "SAwsS": 903.0, "SArcS": 904.0},
-        ]
+        {
+            "StuID": [1.0, 2.0, 1.0, 2.0],
+            "t": [0.0, 0.0, 1.0, 1.0],
+            "SAwsS": [None, None, 510.0, None],
+            "SArcS": [None, None, 520.0, 530.0],
+        }
     )
-    source = prepared.iloc[[0, 1]].copy()
-    source.loc[:, "StuID"] = [1.0, 2.0]
-    joined, added = loader.join_raw_baseline_features(source, raw=raw)
-    assert added == ["SAwsS", "SArcS"]
-    assert joined.loc[0, "SAwsS"] == 101.0
-    assert joined.loc[0, "SArcS"] == 201.0
-    assert pd.isna(joined.loc[1, "SAwsS"])
-    assert pd.isna(joined.loc[1, "SArcS"])
+    table = loader.raw_assessment_availability(raw)
+    assert list(table.index) == ["t=0", "t=1"]
+    assert table.loc["t=0"].tolist() == [2, 0, 0]
+    assert table.loc["t=1"].tolist() == [2, 1, 2]
 
 
-def test_raw_baseline_join_rejects_duplicate_t0_students(prepared):
-    raw = pd.DataFrame(
-        [
-            {"StuID": 1.0, "t": 0.0, "SAwsS": 1.0, "SArcS": 2.0},
-            {"StuID": 1.0, "t": 0.0, "SAwsS": 3.0, "SArcS": 4.0},
-        ]
-    )
-    with pytest.raises(loader.ContractError, match="duplicate StuID"):
-        loader.join_raw_baseline_features(prepared.iloc[[0]], raw=raw)
+def test_raw_availability_names_missing_columns():
+    raw = pd.DataFrame({"StuID": [1.0], "t": [0.0], "SAwsS": [None]})
+    with pytest.raises(loader.ContractError, match="SArcS"):
+        loader.raw_assessment_availability(raw)
 
 
 def test_non_numeric_assessment_rejected(raw_frame):
