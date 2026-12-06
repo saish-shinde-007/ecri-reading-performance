@@ -721,11 +721,17 @@ def _paper_table(frame: pd.DataFrame, decimals: int = 4) -> pd.DataFrame:
 
 
 def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
-    """Replicate the paper's stated logistic protocol and re-test free lunch."""
+    """Replicate the paper's Table 1 protocol for all five models; re-test free lunch."""
     from . import paper_replication
 
     dataset = _load(config, allow_synthetic=False)
     targets = schema.TARGETS if args.all_targets else (config.target,)
+    models = tuple(
+        m for m in paper_replication.PAPER_MODELS if paper_replication.paper_spec(m).available
+    )
+    skipped = sorted(set(paper_replication.PAPER_MODELS) - set(models))
+    if skipped:
+        print(f"  skipping (optional package absent): {', '.join(skipped)}")
     side_by_side_rows = []
     freelunch_rows = []
     prepared_rows = []
@@ -740,17 +746,19 @@ def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
                 "MetaData.csv is required for the paper-protocol free-lunch re-test"
             )
         prepared_rows.append(f"`{target}`: {preparation.summary()}")
-        for strategy in ("school", "student"):
+        for strategy in paper_replication.STRATEGIES:
+            print(f"  {target}, {strategy}-split: {len(models)} models ...")
             result = paper_replication.run(
                 frame,
                 target,
                 strategy=strategy,
+                models=models,
                 n_folds=config.split.n_folds,
                 repeats=args.repeats,
                 seed=config.seed,
                 n_boot=args.bootstrap,
             )
-            side_by_side_rows.append(paper_replication.side_by_side(result))
+            side_by_side_rows.extend(paper_replication.side_by_side(result))
             freelunch_rows.append(paper_replication.freelunch_row(result))
 
     side_by_side = pd.DataFrame(side_by_side_rows)
@@ -768,29 +776,33 @@ def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
         "# Paper-protocol replication\n\n"
         f"Source: **{dataset.source}** data. {config.split.n_folds}-fold CV x "
         f"{args.repeats} shuffled repeat(s): school folds are group-disjoint and student "
-        "folds are stratified. The model uses the paper's 16 stated inputs and its "
-        '`-1` missing-value sentinel. The paper calls precision-recall area "AUC"; '
-        "this report calls it PR-AUC (average precision) so it is not confused with ROC-AUC.\n\n"
-        "The published comparator is the all-student logistic-regression row of Table 1 "
-        "in [Shangguan et al. (2024)](https://proceedings.neurips.cc/paper_files/"
+        "folds are stratified. Every model uses the paper's 16 stated inputs. Logistic "
+        "regression gets the paper's `-1` missing-value sentinel; XGBoost and LightGBM "
+        "take missing values natively; MaskMLP and MLP (Zeros) share one 64-64 network "
+        "that encodes missing as `-1` (MaskMLP, with masked pre-training) or `0` (MLP "
+        '(Zeros), no pre-training). The paper calls precision-recall area "AUC"; this '
+        "report calls it PR-AUC (average precision) so it is not confused with ROC-AUC.\n\n"
+        "The published comparators are the all-student rows of Table 1 in "
+        "[Shangguan et al. (2024)](https://proceedings.neurips.cc/paper_files/"
         "paper/2024/file/862170d83a17b7c2ef3c5a58e7f1992d-Paper-Datasets_and_"
         "Benchmarks_Track.pdf).\n\n"
-        "## Published versus replicated logistic regression\n\n"
+        "## Published versus replicated\n\n"
         + to_markdown(shown_side)
         + "\n\n`gap` is replication minus the published point estimate. The paper reports one "
         "five-fold aggregate, not its fold assignments, random seed, or uncertainty; therefore "
-        "none of these four point gaps can be uniquely explained. The repeated-CV SD quantifies "
-        "only the variability of this implementation's legal fold assignments. It is deliberately "
-        "not presented as a confidence interval around the published result.\n\n"
+        "no single point gap can be uniquely explained. The repeated-CV SD quantifies only the "
+        "variability of this implementation's legal fold assignments. It is deliberately not "
+        "presented as a confidence interval around the published result.\n\n"
         "The remaining implementation differences are documented rather than hidden: this project "
         "uses the released analysis table's labelled students (see F6), train-only scaling, and "
-        "the paper's described `-1` sentinel. The paper's table does not specify its exact fold "
-        "allocation or complete logistic-regression configuration. Those unresolved details, plus "
-        "the labelled-population discrepancy, are the documented explanation for every numerical "
-        "gap.\n\n"
+        "pre-trains MaskMLP on each training fold only, where the paper pre-trained on every "
+        "sample. The paper does not give its fold allocation, hyper-parameters beyond MaskMLP's "
+        "64-unit three-layer network and 25% mask, or the boosters' settings. Those unresolved "
+        "details, plus the labelled-population discrepancy, are the documented explanation for "
+        "every numerical gap.\n\n"
         "## School free-lunch re-test\n\n"
-        "FreeLunch is added only to the same 16 paper inputs. Each row is paired on identical "
-        "folds; the PR-AUC interval is a 95% student bootstrap interval.\n\n"
+        "FreeLunch is added only to the same 16 paper inputs of the logistic model. Each row is "
+        "paired on identical folds; the PR-AUC interval is a 95% student bootstrap interval.\n\n"
         + to_markdown(shown_freelunch)
         + "\n\nThe default feature contract remains unchanged: FreeLunch is a school-level "
         "context feature, not a default student ranking input.\n\n"
@@ -799,7 +811,7 @@ def cmd_paper_replication(config: Config, args: argparse.Namespace) -> int:
         + "\n\nMachine-readable tables: "
         + f"`{paths.rel(side_path)}` and `{paths.rel(freelunch_path)}`.\n"
     )
-    print("published versus replicated logistic regression:")
+    print("published versus replicated:")
     print(shown_side.to_string(index=False))
     print("\npaired free-lunch re-test:")
     print(shown_freelunch.to_string(index=False))

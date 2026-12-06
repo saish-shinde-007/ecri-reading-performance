@@ -157,6 +157,10 @@ class MaskedMLPClassifier(ClassifierMixin, BaseEstimator):
         validation_fraction: float = 0.1,
         n_iter_no_change: int = 50,
         tol: float = 1e-4,
+        # -1 keeps "missing" outside the [0, 1] range of real values. The
+        # paper's MLP (Zeros) baseline fills 0 instead: indistinguishable from
+        # the lowest observed score.
+        missing_value: float = MISSING,
         random_state: int | None = None,
     ) -> None:
         self.hidden_layer_sizes = hidden_layer_sizes
@@ -171,6 +175,7 @@ class MaskedMLPClassifier(ClassifierMixin, BaseEstimator):
         self.validation_fraction = validation_fraction
         self.n_iter_no_change = n_iter_no_change
         self.tol = tol
+        self.missing_value = missing_value
         self.random_state = random_state
 
     # ── input encoding ──────────────────────────────────────────────────────
@@ -181,7 +186,7 @@ class MaskedMLPClassifier(ClassifierMixin, BaseEstimator):
             raise ValueError(f"expected a 2-D matrix with {self.n_features_in_} columns")
         observed = ~np.isnan(X)
         scaled = np.clip((X - self.min_) / self.range_, 0.0, 1.0)
-        return np.where(observed, scaled, MISSING), observed
+        return np.where(observed, scaled, self.missing_value), observed
 
     # ── the network ─────────────────────────────────────────────────────────
 
@@ -282,7 +287,7 @@ class MaskedMLPClassifier(ClassifierMixin, BaseEstimator):
                 rows = order[start : start + size]
                 hidden = self._hide(observed[rows], rng)
                 loss, grads = self._cosine_loss_and_grads(
-                    Z[rows], np.where(hidden, MISSING, Z[rows])
+                    Z[rows], np.where(hidden, self.missing_value, Z[rows])
                 )
                 optimizer.step(grads)
                 total += loss * len(rows)

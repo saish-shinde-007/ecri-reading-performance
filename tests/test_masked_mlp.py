@@ -172,3 +172,10 @@ def test_a_one_class_training_fold_predicts_that_class():
 def test_invalid_settings_are_rejected(kwargs, message):
     with pytest.raises(ValueError, match=message):
         MaskedMLPClassifier(**kwargs).fit(np.ones((4, 2)), [0, 1, 0, 1])
+
+
+def test_the_zeros_baseline_fills_missing_inputs_with_zero():
+    X = np.array([[0.0, 10.0], [5.0, np.nan], [10.0, 30.0]])
+    model = MaskedMLPClassifier(missing_value=0.0, pretrain_epochs=0, fine_tune_epochs=1)
+    Z, _ = model.fit(X, [0, 1, 0])._scale(X)
+    assert Z[1].tolist() == [0.5, 0.0]
