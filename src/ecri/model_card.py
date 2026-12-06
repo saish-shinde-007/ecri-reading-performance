@@ -227,13 +227,14 @@ whole cohort (F11). A threshold without its stated cost ratio is not meaningful.
 ## Slice results and equity limits
 
 T34 measured the following slices using 95% student-bootstrap intervals.
-{slice_verdicts} A gap that clears noise is a deployment risk to monitor, not a
-reason to withhold support from any group.
+{slice_verdicts}
+A gap that clears noise is a deployment risk to monitor, not a reason to
+withhold support from any group.
 
 {fairness_markdown}
 
-{slice_caveat} FreeLunch and racial composition are not default ranking inputs
-(F13/F21).
+{slice_caveat}
+FreeLunch and racial composition are not default ranking inputs (F13/F21).
 
 ## Safety, privacy, and accountability
 
