@@ -19,6 +19,7 @@ def test_core_models_are_always_available():
         "mlp",
         "masked_mlp",
         "masked_mlp_blocks",
+        "masked_mlp_nopretrain",
         "majority",
     ):
         assert name in available
@@ -87,3 +88,16 @@ def test_preprocessor_rejects_incoherent_config():
 def test_native_nan_config_is_coherent():
     assert NATIVE_NAN.numeric_impute == "none"
     assert NATIVE_NAN.categorical == "ordinal"
+
+
+@pytest.mark.parametrize("name", ["masked_mlp", "masked_mlp_blocks", "masked_mlp_nopretrain"])
+def test_maskmlp_gets_raw_nan_and_fits_inside_the_pipeline(split_data, name):
+    pipeline = zoo.build(name, split_data.X_train, seed=3)
+    transformed = pipeline.named_steps["pre"].fit_transform(split_data.X_train)
+    assert np.isnan(transformed).any(), "MaskMLP applies its own -1 sentinel to raw NaN"
+    pipeline.fit(split_data.X_train, split_data.y_train)
+    proba = pipeline.predict_proba(split_data.X_test)
+    assert proba.shape == (split_data.n_test, 2)
+    assert np.isfinite(proba).all()
+    pretrained = pipeline.named_steps["clf"].pretrain_loss_
+    assert (len(pretrained) == 0) == (name == "masked_mlp_nopretrain")

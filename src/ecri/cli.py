@@ -198,13 +198,14 @@ def cmd_raw_features(config: Config, args: argparse.Namespace) -> int:
 
 
 def cmd_maskmlp(config: Config, args: argparse.Namespace) -> int:
-    """Compare MaskMLP variants with the plain MLP and logistic regression."""
+    """MaskMLP against logistic, the plain MLP, and its own no-pre-training ablation."""
+    from . import maskmlp_study
+
     frame, dataset = _prepared(config)
-    names = ["logistic", "mlp", "masked_mlp", "masked_mlp_blocks"]
     results, _ = evaluate.run_models(
         frame,
         config.target,
-        names,
+        list(maskmlp_study.NAMES),
         strategy=config.split.strategy,
         n_folds=config.split.n_folds,
         repeats=args.repeats,
@@ -212,11 +213,26 @@ def cmd_maskmlp(config: Config, args: argparse.Namespace) -> int:
     )
     table = evaluate.results_table(results)
     print(f"\n{table.round(3).to_string()}")
-    comparisons = evaluate.compare_to_reference(
+    versus_logistic = evaluate.compare_to_reference(
         results, "logistic", n_boot=args.bootstrap, seed=config.seed
     )
-    for comparison in comparisons:
+    effects = maskmlp_study.pretraining_effects(results, n_boot=args.bootstrap, seed=config.seed)
+    found = maskmlp_study.diagnostics(frame, config.target, seed=config.seed)
+    for comparison in [*versus_logistic, *effects.values()]:
         print(f"  {comparison.summary()}")
+    diagnostic_lines = [
+        f"- `{name}`: cosine loss {d['pretrain_loss_first']:.3f} → "
+        f"{d['pretrain_loss_last']:.4f}; mean cosine between different students' "
+        f"embeddings after pre-training **{d['pair_cosine']:.3f}**"
+        + (
+            "; co-missing blocks: "
+            + ", ".join("{" + ", ".join(f"`{c}`" for c in b) + "}" for b in d["blocks"])
+            if d["blocks"]
+            else ""
+        )
+        for name, d in found.items()
+    ]
+    print("\n".join(diagnostic_lines))
     paths.ensure_dirs()
     out = paths.REPORTS / "maskmlp.md"
     out.write_text(
@@ -225,7 +241,11 @@ def cmd_maskmlp(config: Config, args: argparse.Namespace) -> int:
         f"`{config.split.strategy}`-split.\n\n"
         + to_markdown(table.round(3))
         + "\n\n## Paired against `logistic`\n\n"
-        + "\n".join(f"- {c.summary()}" for c in comparisons)
+        + "\n".join(f"- {c.summary()}" for c in versus_logistic)
+        + "\n\n## What pre-training adds (against the same network without it)\n\n"
+        + "\n".join(f"- {c.summary()}" for c in effects.values())
+        + "\n\n## Pre-training on every labelled student, once\n\n"
+        + "\n".join(diagnostic_lines)
         + "\n"
     )
     print(f"wrote {paths.rel(out)}")
