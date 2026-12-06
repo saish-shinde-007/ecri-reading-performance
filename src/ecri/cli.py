@@ -252,54 +252,68 @@ def cmd_maskmlp(config: Config, args: argparse.Namespace) -> int:
     return 0
 
 
+def _verdict(low: float, high: float, better: str, worse: str) -> str:
+    if low > 0:
+        return f"{better} clears noise"
+    if high < 0:
+        return f"{worse} clears noise"
+    return "within noise"
+
+
 def cmd_gain_regression(config: Config, args: argparse.Namespace) -> int:
-    """Predict raw t=0 to t=1 gain, then threshold the prediction."""
+    """Predict the raw t=0 to t=1 gain and rank by it, against the classifier."""
     frame, dataset = _prepared(config)
     if not paths.LONGITUDINAL_CSV.is_file():
-        raise FileNotFoundError(f"{paths.LONGITUDINAL_CSV} not found; run `make data`")
+        print(f"{paths.rel(paths.LONGITUDINAL_CSV)} not found; run `make data`", file=sys.stderr)
+        return 2
     raw = pd.read_csv(paths.LONGITUDINAL_CSV)
+    measure = schema.BASELINE_OF_TARGET[config.target]
     X, _, _ = split.features_and_target(frame, config.target)
-    gain = gain_regression.load_gain_target(frame, paths.LONGITUDINAL_CSV)
-    gain_regression.assert_no_late_timepoint_leakage(X, raw)
+    gain_regression.assert_no_late_timepoint_leakage(X, frame[schema.STUDENT_ID], raw)
+    gain = gain_regression.build_gain_target(frame, raw, measure=measure)
     result = gain_regression.evaluate_gain_regression(
-        X,
+        frame,
         gain,
-        n_splits=config.split.n_folds,
-        n_repeats=args.repeats,
-        n_boot=args.bootstrap,
+        config.target,
+        strategy=config.split.strategy,
+        n_folds=config.split.n_folds,
+        repeats=args.repeats,
         seed=config.seed,
+        n_boot=args.bootstrap,
     )
-    print(
-        f"gain regression: RMSE {result.rmse_mean:.3f} ± {result.rmse_std:.3f}, "
-        f"MAE {result.mae_mean:.3f} ± {result.mae_std:.3f}, "
-        f"R² {result.r2_mean:.3f} ± {result.r2_std:.3f}"
+    delta, low, high = result.ridge_minus_logistic()
+    verdict = _verdict(low, high, "ridge", "logistic")
+    rows = []
+    for label, cv in (
+        ("Direct classification (logistic)", result.classifier),
+        ("Ridge on the gain, ranked by predicted gain", result.regressor),
+    ):
+        rows.append(
+            f"| {label} | {cv.mean():.3f} ± {cv.sd():.3f} | "
+            f"{cv.mean('average_precision'):.3f} | {cv.mean('accuracy'):.3f} |"
+        )
+    fit = (
+        f"RMSE {result.mean('rmse'):.2f} ± {result.sd('rmse'):.2f}, "
+        f"MAE {result.mean('mae'):.2f} ± {result.sd('mae'):.2f}, "
+        f"R² {result.mean('r2'):.3f} ± {result.sd('r2'):.3f}"
     )
-    print(
-        f"thresholded regression AUC {result.thresholded_roc_auc_mean:.3f} ± "
-        f"{result.thresholded_roc_auc_std:.3f}; direct classification "
-        f"{result.classifier_roc_auc_mean:.3f} ± {result.classifier_roc_auc_std:.3f}"
-    )
-    print(
-        f"paired thresholded-regression − classification AUC: "
-        f"{result.paired_auc_diff:+.3f} [{result.ci_low:+.3f}, {result.ci_high:+.3f}]"
-    )
+    delta = f"ΔAUC {delta:+.3f} [{low:+.3f}, {high:+.3f}] — {verdict}"
+    print(f"gain regression fit: {fit}")
+    print("\n".join(rows))
+    print(f"ridge − logistic: {delta}")
     paths.ensure_dirs()
     out = paths.REPORTS / "gain_regression.md"
     out.write_text(
-        f"# Raw gain regression\n\nSource: **{dataset.source}** data. Target gain: "
-        f"`RMwidRS@t1 - RMwidRS@t0`. {result.n_splits} folds x "
-        f"{result.n_repeats} repeats.\n\n"
-        "| Metric | Repeated-CV mean ± SD |\n|---|---:|\n"
-        f"| RMSE | {result.rmse_mean:.3f} ± {result.rmse_std:.3f} |\n"
-        f"| MAE | {result.mae_mean:.3f} ± {result.mae_std:.3f} |\n"
-        f"| R² | {result.r2_mean:.3f} ± {result.r2_std:.3f} |\n"
-        f"| Thresholded regression AUC | {result.thresholded_roc_auc_mean:.3f} ± "
-        f"{result.thresholded_roc_auc_std:.3f} |\n"
-        f"| Direct classification AUC | {result.classifier_roc_auc_mean:.3f} ± "
-        f"{result.classifier_roc_auc_std:.3f} |\n\n"
-        "The paired bootstrap interval for thresholded regression minus direct "
-        f"classification was **[{result.ci_low:+.3f}, {result.ci_high:+.3f}]** "
-        f"(Δ {result.paired_auc_diff:+.3f}).\n"
+        f"# Raw gain regression\n\nSource: **{dataset.source}** data. Target: the raw "
+        f"`{measure}` gain from t=0 to t=1, used as the target only; the label is "
+        f"gain ≥ {result.threshold:g}. {config.split.n_folds} folds x {args.repeats} repeats, "
+        f"`{config.split.strategy}`-split: the model comparison's own fold plan, so the "
+        "classifier row is the model-comparison logistic.\n\n"
+        "| Model | ROC-AUC | AP | Accuracy at the cut |\n|---|---|---|---|\n"
+        + "\n".join(rows)
+        + f"\n\nRegression fit, out of fold: {fit}.\n\n"
+        f"Paired bootstrap over students ({args.bootstrap:,} resamples), ridge − logistic: "
+        f"**{delta}**.\n"
     )
     print(f"wrote {paths.rel(out)}")
     return 0
