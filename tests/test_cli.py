@@ -1,6 +1,6 @@
 import pytest
 
-from ecri import cli, loader, paths
+from ecri import cli, evaluate, loader, paths
 
 
 @pytest.fixture(autouse=True)
@@ -92,10 +92,22 @@ def test_fairness_writes_slice_report(capsys, monkeypatch):
         "load_school_meta",
         lambda: pd.DataFrame({"SchlID": np.arange(1, 45), "FreeLunch": np.linspace(0.1, 0.9, 44)}),
     )
+    fitted_on = []
+    run_models = evaluate.run_models
+
+    def spy(frame, *args, **kwargs):
+        fitted_on.append(set(frame.columns))
+        return run_models(frame, *args, **kwargs)
+
+    monkeypatch.setattr(evaluate, "run_models", spy)
     assert cli.main(["-q", "fairness", "--repeats", "1", "--bootstrap", "20"]) == 0
     assert (paths.REPORTS / "fairness.md").is_file()
-    assert (paths.REPORTS / "fairness_slices.csv").is_file()
-    assert "within noise" in capsys.readouterr().out or "cleared noise" in capsys.readouterr().out
+    slices = pd.read_csv(paths.REPORTS / "fairness_slices.csv")
+    assert "FreeLunchTercile" in set(slices["slice"])
+    # The audited model is the deployed one: FreeLunch labels slices, never an input.
+    assert fitted_on and all("FreeLunch" not in columns for columns in fitted_on)
+    out = capsys.readouterr().out
+    assert "within noise" in out or "cleared noise" in out
 
 
 def test_calibrate_states_its_cost_assumption(capsys):

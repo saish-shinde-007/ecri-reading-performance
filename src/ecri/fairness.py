@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
+from . import evaluate as cv
 from .metrics import evaluate
 
 SLICE_COLUMNS = ("LEP", "SpEd", "Gender", "Tx", "FreeLunchTercile")
@@ -113,3 +114,26 @@ def analyze(
             )
             rows.append(row)
     return pd.DataFrame(rows)
+
+
+def slice_table(
+    result: cv.CVResult,
+    frame: pd.DataFrame,
+    target: str,
+    *,
+    n_boot: int = 2000,
+    seed: int = 20260101,
+    meta: pd.DataFrame | None = None,
+) -> pd.DataFrame:
+    """Slice an already cross-validated model; `frame` is the frame it was fit on.
+
+    School context is joined here for the free-lunch slice labels only. The
+    audited model must be the shipped one, whose inputs never include FreeLunch
+    (F13): fitting on the joined frame audited a 23-input model instead.
+    """
+    from .loader import join_school_meta
+
+    joined, _ = join_school_meta(frame, meta=meta)
+    if "FreeLunch" not in joined:
+        raise FileNotFoundError("MetaData.csv is required for the free-lunch fairness slice")
+    return analyze(cv.oof_frame(result, joined, target), n_boot=n_boot, seed=seed)

@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from ecri import fairness
+from ecri import evaluate, fairness
 
 
 def test_fairness_table_has_metrics_intervals_and_verdicts():
@@ -39,3 +39,28 @@ def test_free_lunch_tercile_requires_metadata():
         assert "FreeLunch" in str(exc)
     else:
         raise AssertionError("missing free-lunch metadata should be rejected")
+
+
+def test_slices_audit_the_model_as_fitted_and_need_school_context(prepared):
+    results, _ = evaluate.run_models(
+        prepared, "RMwidRS_target", ["logistic"], n_folds=4, repeats=1, seed=5
+    )
+    schools = sorted(prepared["SchlID"].unique())
+    meta = pd.DataFrame({"SchlID": schools, "FreeLunch": np.linspace(0.1, 0.9, len(schools))})
+    table = fairness.slice_table(
+        results["logistic"], prepared, "RMwidRS_target", n_boot=20, seed=5, meta=meta
+    )
+    assert set(table["slice"]) == set(fairness.SLICE_COLUMNS)
+    assert table["n"].groupby(table["slice"]).sum().max() <= len(prepared)
+    try:
+        fairness.slice_table(
+            results["logistic"],
+            prepared,
+            "RMwidRS_target",
+            n_boot=5,
+            meta=meta.drop(columns=["FreeLunch"]),
+        )
+    except FileNotFoundError as exc:
+        assert "MetaData.csv" in str(exc)
+    else:
+        raise AssertionError("slices without school context should be refused")

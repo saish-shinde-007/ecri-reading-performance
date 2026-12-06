@@ -553,9 +553,10 @@ def cmd_fairness(config: Config, args: argparse.Namespace) -> int:
     frame, dataset = _prepared(config)
     from . import fairness
 
-    frame, added = loader.join_school_meta(frame)
-    if "FreeLunch" not in added and "FreeLunch" not in frame:
+    if "FreeLunch" not in loader.join_school_meta(frame)[0]:
         raise FileNotFoundError("MetaData.csv is required for the free-lunch fairness slice")
+    # The shipped feature set: school context labels the slices and never
+    # reaches the model (F13). The join happens inside slice_table.
     results, _ = evaluate.run_models(
         frame,
         config.target,
@@ -565,8 +566,9 @@ def cmd_fairness(config: Config, args: argparse.Namespace) -> int:
         repeats=args.repeats,
         seed=config.seed,
     )
-    oof = evaluate.oof_frame(results["logistic"], frame, config.target)
-    table = fairness.analyze(oof, n_boot=args.bootstrap, seed=config.seed)
+    table = fairness.slice_table(
+        results["logistic"], frame, config.target, n_boot=args.bootstrap, seed=config.seed
+    )
     paths.ensure_dirs()
     csv_path = paths.REPORTS / "fairness_slices.csv"
     table.to_csv(csv_path, index=False)
