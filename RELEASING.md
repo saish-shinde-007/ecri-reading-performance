@@ -25,6 +25,8 @@ certify the numbers that report quotes.
    make install    # exactly uv.lock
    make data       # pinned commit, sha256-verified
    ```
+   On macOS, `brew install libomp` first: XGBoost and LightGBM need it, and
+   the gate refuses to run without them.
 3. **Run the gate. It must pass end to end:**
    ```bash
    make release-check

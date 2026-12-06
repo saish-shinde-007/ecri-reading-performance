@@ -44,9 +44,18 @@ numbers were produced with:
 | pandas | 3.1.1 |
 | scikit-learn | 1.9.1 |
 | scipy | 1.18.1 |
+| xgboost (`boost`) | 3.4.1 |
+| lightgbm (`boost`) | 4.7.0 |
+| shap (`explain`) | 0.54.1 |
 
 On Python 3.11 the lock forks to numpy 2.4.6 and scipy 1.17.1, because numpy
 2.5 dropped 3.11. CI tests that fork, but no recorded number comes from it.
+
+One dependency sits outside the lock. On macOS the XGBoost and LightGBM wheels
+load the OpenMP runtime from Homebrew, so run `brew install libomp` once
+(Linux wheels use the system's). Without it both packages install but fail to
+import: `ecri cv` and `ecri paper-replication` skip the two models and print
+why, and `ecri reproduce` refuses to run rather than record a smaller set.
 
 ## 3. Seeds: audited, and the audit is a test
 

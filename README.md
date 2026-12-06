@@ -108,6 +108,10 @@ make rank-demo   # rank a batch of students with it, most at risk first
 make reproduce   # re-derive every headline number; fails if any moves
 ```
 
+On macOS, XGBoost and LightGBM also need the OpenMP runtime: run
+`brew install libomp` once. Without it, `ecri cv` skips both models and says
+why, and `make reproduce` refuses to run.
+
 ### Support-queue app
 
 ```bash
